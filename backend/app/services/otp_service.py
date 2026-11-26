@@ -4,7 +4,8 @@ Pluggable Notification & SMS OTP delivery service.
 Supports:
 - disabled: Safe default while provider credentials & Indian DLT are pending (fails closed on send with HTTP 503)
 - development: Console/dev-mode only (strictly fails closed in production!)
-- fast2sms: Fast2SMS DLT/OTP API (requires Indian DLT Entity ID, Sender ID, and Template ID)
+- fast2sms_whatsapp: Fast2SMS WhatsApp Business API (no Indian TRAI DLT required)
+- fast2sms: Fast2SMS DLT/OTP SMS API (requires Indian DLT Entity ID, Sender ID, and Template ID)
 - msg91: MSG91 OTP API (requires Auth Key, DLT Entity ID in production, and Template ID)
 - twilio: Twilio Programmable Messaging REST API (for future enablement)
 
@@ -198,6 +199,105 @@ class Fast2SMSSMSProvider(OTPProvider):
                 pass
 
 
+class Fast2SMSWhatsAppOTPProvider(OTPProvider):
+    """
+    Fast2SMS WhatsApp Business Cloud API OTP provider (DLT-free).
+
+    Supports:
+    - Simple template mode (`message_id`): GET https://www.fast2sms.com/dev/whatsapp
+    - Meta Authentication template mode (`template_name`): POST /dev/whatsapp/{version}/{phone_number_id}/messages
+    """
+
+    provider_name = "fast2sms_whatsapp"
+
+    def __init__(
+        self,
+        api_key: str,
+        phone_number_id: str,
+        *,
+        message_id: str = "",
+        template_name: str = "",
+        language: str = "en",
+        api_version: str = "v26.0",
+        include_button_otp: bool = True,
+    ) -> None:
+        self.api_key = api_key
+        self.phone_number_id = phone_number_id
+        self.message_id = message_id
+        self.template_name = template_name
+        self.language = language or "en"
+        self.api_version = api_version or "v26.0"
+        self.include_button_otp = include_button_otp
+
+    async def send_otp(self, mobile_number: str, otp: str) -> None:
+        clean_num = mobile_number.lstrip("+")
+        if clean_num.startswith("91") and len(clean_num) == 12:
+            clean_num = clean_num[2:]
+
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            if self.template_name:
+                url = f"https://www.fast2sms.com/dev/whatsapp/{self.api_version}/{self.phone_number_id}/messages"
+                components: list[dict[str, Any]] = [
+                    {"type": "body", "parameters": [{"type": "text", "text": otp}]}
+                ]
+                if self.include_button_otp:
+                    components.append(
+                        {
+                            "type": "button",
+                            "sub_type": "url",
+                            "index": "0",
+                            "parameters": [{"type": "text", "text": otp}],
+                        }
+                    )
+                resp = await client.post(
+                    url,
+                    headers={"Authorization": self.api_key, "Content-Type": "application/json"},
+                    json={
+                        "messaging_product": "whatsapp",
+                        "recipient_type": "individual",
+                        "to": f"91{clean_num}",
+                        "type": "template",
+                        "template": {
+                            "name": self.template_name,
+                            "language": {"code": self.language},
+                            "components": components,
+                        },
+                    },
+                )
+            else:
+                resp = await client.get(
+                    "https://www.fast2sms.com/dev/whatsapp",
+                    headers={"Authorization": self.api_key},
+                    params={
+                        "message_id": self.message_id,
+                        "phone_number_id": self.phone_number_id,
+                        "numbers": clean_num,
+                        "variables_values": otp,
+                    },
+                )
+
+        if resp.status_code >= 400:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Failed to dispatch OTP via Fast2SMS WhatsApp",
+            )
+        try:
+            body = resp.json()
+            if isinstance(body, dict) and (
+                body.get("status") is False or body.get("return") is False
+            ):
+                msg = body.get("message") or "Fast2SMS WhatsApp rejected OTP request"
+                if isinstance(msg, list):
+                    msg = "; ".join(str(x) for x in msg)
+                logger.warning("Fast2SMS WhatsApp OTP rejected", reason=str(msg))
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Fast2SMS WhatsApp error: {msg}",
+                )
+        except ValueError:
+            pass
+
+
 def _is_unset_credential(val: str) -> bool:
     low = (val or "").strip().lower()
     return (
@@ -298,6 +398,30 @@ def get_otp_provider() -> OTPProvider:
             sender_id=sender_id,
             template_id=tpl_id,
             dlt_entity_id=dlt_entity,
+        )
+
+    if provider == "fast2sms_whatsapp":
+        api_key = (settings.FAST2SMS_API_KEY or settings.SMS_API_KEY or "").strip()
+        phone_number_id = (settings.FAST2SMS_WHATSAPP_PHONE_NUMBER_ID or "").strip()
+        message_id = (settings.FAST2SMS_WHATSAPP_MESSAGE_ID or "").strip()
+        template_name = (settings.FAST2SMS_WHATSAPP_TEMPLATE_NAME or "").strip()
+        if (
+            _is_unset_credential(api_key)
+            or _is_unset_credential(phone_number_id)
+            or (_is_unset_credential(message_id) and _is_unset_credential(template_name))
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Fast2SMS WhatsApp OTP provider requires API Key, phone_number_id, and message_id or template_name",
+            )
+        return Fast2SMSWhatsAppOTPProvider(
+            api_key,
+            phone_number_id,
+            message_id=message_id,
+            template_name=template_name,
+            language=(settings.FAST2SMS_WHATSAPP_LANGUAGE or "en").strip(),
+            api_version=(settings.FAST2SMS_WHATSAPP_API_VERSION or "v26.0").strip(),
+            include_button_otp=settings.FAST2SMS_WHATSAPP_INCLUDE_BUTTON_OTP,
         )
 
     raise HTTPException(

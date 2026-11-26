@@ -48,7 +48,7 @@ export function useRequestOTP(role: "passenger" | "captain" = "passenger") {
         "OTP sent",
         data.dev_otp
           ? `Development OTP: ${data.dev_otp}`
-          : "Check your SMS for the 6-digit verification code."
+          : "Check your WhatsApp or SMS for the 6-digit verification code."
       );
     },
     onError: (err) => {

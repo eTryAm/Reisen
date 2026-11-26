@@ -565,7 +565,7 @@ async def test_m10_production_config_validation_and_ready_health(client, monkeyp
     )
     assert otp_blocked.status_code == 503
 
-    # Indian providers require DLT config in production before dispatch
+    # Indian SMS providers require DLT config in production before dispatch
     monkeypatch.setattr(base_settings, "OTP_PROVIDER", "fast2sms")
     monkeypatch.setattr(base_settings, "FAST2SMS_API_KEY", "fast-key-only")
     monkeypatch.setattr(base_settings, "DLT_ENTITY_ID", "")
@@ -574,6 +574,66 @@ async def test_m10_production_config_validation_and_ready_health(client, monkeyp
         json={"mobile_number": "9876500001"},
     )
     assert dlt_missing.status_code == 503
+
+    # Fast2SMS WhatsApp OTP requires phone_number_id + message_id/template_name (no Indian DLT needed)
+    monkeypatch.setattr(base_settings, "OTP_PROVIDER", "fast2sms_whatsapp")
+    monkeypatch.setattr(base_settings, "FAST2SMS_WHATSAPP_PHONE_NUMBER_ID", "")
+    monkeypatch.setattr(base_settings, "FAST2SMS_WHATSAPP_MESSAGE_ID", "")
+    monkeypatch.setattr(base_settings, "FAST2SMS_WHATSAPP_TEMPLATE_NAME", "")
+    wa_missing = await client.post(
+        "/api/v1/auth/passenger/request-otp",
+        json={"mobile_number": "9876500001"},
+    )
+    assert wa_missing.status_code == 503
+
+    # Mock Fast2SMS WhatsApp GET dispatch and verify expected query params + auth header
+    from app.services import otp_service
+
+    captured_wa: dict = {}
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"status": True, "message": "Message sent successfully", "request_id": "wa-test-1"}
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, *, headers=None, params=None):
+            captured_wa["method"] = "GET"
+            captured_wa["url"] = url
+            captured_wa["headers"] = headers
+            captured_wa["params"] = params
+            return _FakeResp()
+
+    monkeypatch.setattr(otp_service.httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(base_settings, "FAST2SMS_WHATSAPP_PHONE_NUMBER_ID", "1532974966557567")
+    monkeypatch.setattr(base_settings, "FAST2SMS_WHATSAPP_MESSAGE_ID", "47999")
+    ready_wa = await client.get("/health/ready")
+    assert ready_wa.status_code == 200
+    assert ready_wa.json()["otp_provider"] == "fast2sms_whatsapp"
+    assert ready_wa.json()["otp_enabled"] is True
+
+    wa_ok = await client.post(
+        "/api/v1/auth/passenger/request-otp",
+        json={"mobile_number": "+919876500001"},
+    )
+    assert wa_ok.status_code == 200
+    assert captured_wa["method"] == "GET"
+    assert captured_wa["url"] == "https://www.fast2sms.com/dev/whatsapp"
+    assert captured_wa["headers"]["Authorization"] == "fast-key-only"
+    assert captured_wa["params"]["phone_number_id"] == "1532974966557567"
+    assert captured_wa["params"]["message_id"] == "47999"
+    assert captured_wa["params"]["numbers"] == "9876500001"
+    assert len(captured_wa["params"]["variables_values"]) == 6
 
     # COOKIE_SECURE=false is rejected in production
     with pytest.raises(RuntimeError, match="COOKIE_SECURE"):

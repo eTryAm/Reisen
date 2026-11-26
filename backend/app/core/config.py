@@ -60,10 +60,14 @@ class Settings(BaseSettings):
     CAPTAIN_LOCATION_STALE_SECONDS: int = 45
     MAX_CAPTAIN_SPEED_KMH: float = 160.0
 
-    # OTP & Indian DLT SMS Delivery (disabled until credentials + DLT are supplied)
-    OTP_PROVIDER: Literal["disabled", "development", "fast2sms", "msg91", "twilio"] = "disabled"
+    # OTP & Notification Delivery (disabled until credentials + template/DLT are supplied)
+    OTP_PROVIDER: Literal[
+        "disabled", "development", "fast2sms", "fast2sms_whatsapp", "msg91", "twilio"
+    ] = "disabled"
     # Legacy alias kept backward-compatible for existing configs/tests; overrides OTP_PROVIDER when set.
-    SMS_PROVIDER: Optional[Literal["disabled", "development", "twilio", "msg91", "fast2sms"]] = None
+    SMS_PROVIDER: Optional[
+        Literal["disabled", "development", "twilio", "msg91", "fast2sms", "fast2sms_whatsapp"]
+    ] = None
     SMS_API_KEY: str = ""
     DLT_ENTITY_ID: str = ""
     TWILIO_ACCOUNT_SID: str = ""
@@ -76,6 +80,12 @@ class Settings(BaseSettings):
     FAST2SMS_SENDER_ID: str = ""
     FAST2SMS_TEMPLATE_ID: str = ""
     FAST2SMS_ROUTE: Literal["dlt", "otp", "q"] = "dlt"
+    FAST2SMS_WHATSAPP_PHONE_NUMBER_ID: str = ""
+    FAST2SMS_WHATSAPP_MESSAGE_ID: str = ""
+    FAST2SMS_WHATSAPP_TEMPLATE_NAME: str = ""
+    FAST2SMS_WHATSAPP_LANGUAGE: str = "en"
+    FAST2SMS_WHATSAPP_API_VERSION: str = "v26.0"
+    FAST2SMS_WHATSAPP_INCLUDE_BUTTON_OTP: bool = True
     OTP_EXPIRE_MINUTES: int = 10
     OTP_MAX_ATTEMPTS: int = 3
     OTP_RATE_LIMIT_PER_HOUR: int = 5

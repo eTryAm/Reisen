@@ -71,16 +71,20 @@
 | `CAPTAIN_LOCATION_STALE_SECONDS` | `45` | Age threshold before marking a captain's coordinate stale |
 | `MAX_CAPTAIN_SPEED_KMH` | `160.0` | Teleport / anti-spoofing jump threshold |
 
-### OTP / SMS Notification Provider & Indian DLT Compliance
+### OTP / Notification Provider & Indian DLT Compliance
 
 | Variable | Default | Description |
 |---|---|---|
-| `OTP_PROVIDER` | `disabled` | `disabled` \| `development` \| `fast2sms` \| `msg91` \| `twilio`. **`disabled` keeps production healthy while blocking live OTP SMS sends (HTTP `503`) until credentials and Indian DLT parameters are provided.** (`development` is forbidden in production.) |
-| `DLT_ENTITY_ID` | `""` | Indian TRAI DLT 19-digit Principal Entity ID (required in production for `fast2sms` and `msg91`) |
+| `OTP_PROVIDER` | `disabled` | `disabled` \| `development` \| `fast2sms_whatsapp` \| `fast2sms` \| `msg91` \| `twilio`. **`disabled` keeps production healthy while blocking live OTP sends (HTTP `503`) until credentials and an approved WhatsApp or DLT template are configured.** (`development` is forbidden in production.) |
+| `DLT_ENTITY_ID` | `""` | Indian TRAI DLT 19-digit Principal Entity ID (required in production for SMS `fast2sms` and `msg91`; **not required for `fast2sms_whatsapp`**) |
 | `FAST2SMS_API_KEY` | `""` | Fast2SMS authorization API key |
-| `FAST2SMS_SENDER_ID` | `""` | DLT-approved 6-character Sender ID |
-| `FAST2SMS_TEMPLATE_ID` | `""` | DLT-approved message/template ID for OTP |
-| `FAST2SMS_ROUTE` | `dlt` | Fast2SMS route (`dlt` recommended for Indian commercial compliance) |
+| `FAST2SMS_WHATSAPP_PHONE_NUMBER_ID` | `""` | Connected WhatsApp Business Phone Number ID from Fast2SMS WhatsApp Manager (required for `fast2sms_whatsapp`) |
+| `FAST2SMS_WHATSAPP_MESSAGE_ID` | `""` | Internal Fast2SMS numeric `message_id` of an **Approved** WhatsApp OTP template (`{{1}}`) |
+| `FAST2SMS_WHATSAPP_TEMPLATE_NAME` | `""` | Optional Meta Authentication template name (when using Meta Copy-Code format instead of `message_id`) |
+| `FAST2SMS_WHATSAPP_LANGUAGE` | `en` | Language code for Meta template mode |
+| `FAST2SMS_SENDER_ID` | `""` | DLT-approved 6-character SMS Sender ID (`fast2sms` SMS mode) |
+| `FAST2SMS_TEMPLATE_ID` | `""` | DLT-approved SMS template ID (`fast2sms` SMS mode) |
+| `FAST2SMS_ROUTE` | `dlt` | Fast2SMS SMS route (`dlt` recommended for Indian commercial compliance) |
 | `MSG91_AUTH_KEY` | `""` | MSG91 `authkey` header |
 | `MSG91_TEMPLATE_ID` | `""` | MSG91 DLT-approved OTP Template ID |
 | `MSG91_SENDER_ID` | `REISEN` | DLT-approved 6-character Sender ID |
