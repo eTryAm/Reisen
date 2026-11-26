@@ -18,5 +18,4 @@ export interface OTPVerifyPayload {
 export interface AdminLoginPayload {
   email: string;
   password: string;
-  totp_code: string;
 }

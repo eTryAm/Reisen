@@ -14,7 +14,7 @@ Reisen (German: *to travel*) is a production-grade, bike-only ride-hailing platf
 | **Real-time** | WebSockets (native FastAPI) |
 | **Frontend** | Next.js 15 (App Router) · TypeScript · Tailwind CSS · Leaflet |
 | **Maps** | OpenStreetMap (Leaflet · Geoapify Geocoding · OpenRouteService v2 Routing) |
-| **Auth** | JWT (access + refresh tokens) · OTP (`disabled` until DLT + SMS creds) · TOTP MFA for admins |
+| **Auth** | JWT (access + refresh tokens) · OTP (`disabled` until DLT + SMS creds) · Email + password for admins |
 | **Task Queue** | Celery + Redis (background jobs) |
 | **Containerisation** | Docker · Docker Compose |
 | **Testing** | pytest · httpx · Playwright |
@@ -164,7 +164,7 @@ Quick start templates: [`backend/.env.example`](backend/.env.example) · [`front
 - [`docs/SYSTEM_ARCHITECTURE.md`](docs/SYSTEM_ARCHITECTURE.md) — Modular monolith architecture & real-time design
 - [`docs/API_DOCUMENTATION.md`](docs/API_DOCUMENTATION.md) — Complete `/api/v1` REST API reference & examples
 - [`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md) — PostgreSQL + PostGIS schema, ER diagram, & migrations
-- [`docs/AUTHENTICATION_AND_PERMISSIONS.md`](docs/AUTHENTICATION_AND_PERMISSIONS.md) — OTP, TOTP MFA, JWT, & city-scoped RBAC
+- [`docs/AUTHENTICATION_AND_PERMISSIONS.md`](docs/AUTHENTICATION_AND_PERMISSIONS.md) — OTP, JWT, & city-scoped RBAC
 - [`docs/MAP_AND_LOCATION_INTEGRATION.md`](docs/MAP_AND_LOCATION_INTEGRATION.md) — PostGIS spatial validation, Google Maps & Leaflet adapters
 - [`docs/MILESTONE_2_GUIDE.md`](docs/MILESTONE_2_GUIDE.md) — Beginner-friendly walkthrough of Milestone 2 (Geographic Management)
 - [`docs/MILESTONE_3_GUIDE.md`](docs/MILESTONE_3_GUIDE.md) — Beginner-friendly walkthrough of Milestone 3 (Passenger Application)
@@ -179,7 +179,7 @@ Quick start templates: [`backend/.env.example`](backend/.env.example) · [`front
 
 | Milestone | Description | Status |
 |---|---|---|
-| **M1** | Architecture and Foundation — DB schema · Auth (OTP + JWT + TOTP + RBAC) · App shells | ✅ Complete |
+| **M1** | Architecture and Foundation — DB schema · Auth (OTP + JWT + RBAC) · App shells | ✅ Complete |
 | **M2** | Geographic Management — Cities · Compliance Gate · PostGIS Zones · City-Scoped RBAC · Maps UI | ✅ Complete |
 | **M3** | Passenger Application — Booking map · Fare & promo engine · Saved places · History · Receipts · SOS | ✅ Complete |
 | **M4** | Captain Application — KYC onboarding · Vehicle registration · Availability gate · Offers · Earnings | ✅ Complete |

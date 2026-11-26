@@ -1,7 +1,5 @@
-"""Unit tests for security utilities (password, JWT, OTP, TOTP)."""
+"""Unit tests for security utilities (password, JWT, OTP)."""
 
-import base64
-import pyotp
 import pytest
 from jose import JWTError
 
@@ -12,13 +10,10 @@ from app.core.security import (
     decode_token,
     generate_otp,
     generate_ride_otp,
-    generate_totp_secret,
-    get_totp_uri,
     hash_otp,
     hash_password,
     verify_otp,
     verify_password,
-    verify_totp,
 )
 
 
@@ -66,27 +61,6 @@ def test_hash_and_verify_otp():
     assert hashed != otp
     assert verify_otp(otp, hashed) is True
     assert verify_otp("654321", hashed) is False
-
-
-def test_generate_totp_secret_valid_base32():
-    secret = generate_totp_secret()
-    assert isinstance(secret, str)
-    assert len(secret) >= 16
-    # Should decode cleanly as base32
-    decoded = base64.b32decode(secret)
-    assert len(decoded) > 0
-
-
-def test_verify_totp_valid_and_invalid_code():
-    secret = generate_totp_secret()
-    totp = pyotp.TOTP(secret)
-    valid_code = totp.now()
-    assert verify_totp(secret, valid_code) is True
-    assert verify_totp(secret, "000000") is False or valid_code == "000000"
-
-    uri = get_totp_uri(secret, "admin@reisen.in")
-    assert "otpauth://totp/" in uri
-    assert "admin%40reisen.in" in uri
 
 
 def test_generate_ride_otp_format():

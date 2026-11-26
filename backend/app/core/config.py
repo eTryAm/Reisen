@@ -107,9 +107,6 @@ class Settings(BaseSettings):
                 origins.append(cleaned)
         return origins
 
-    # Admin MFA
-    TOTP_ISSUER: str = "Reisen"
-
     # Support
     SUPPORT_PHONE: str = "+91-9999999999"
     SUPPORT_EMAIL: str = "support@reisen.in"

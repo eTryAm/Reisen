@@ -66,7 +66,6 @@ async def _ensure_admin_user(
             mobile_number=mobile,
             email=email,
             hashed_password=hash_password(password),
-            totp_secret="JBSWY3DPEHPK3PXP",  # Dev TOTP secret
             user_type=UserType.admin,
             is_active=True,
             is_verified=True,

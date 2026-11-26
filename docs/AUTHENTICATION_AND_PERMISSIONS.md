@@ -8,7 +8,7 @@ Reisen uses three distinct authentication flows depending on the actor type:
 |---|---|
 | **Passenger** | Mobile number + SMS OTP → JWT pair |
 | **Captain** | Mobile number + SMS OTP → JWT pair |
-| **Admin** | Email + password + TOTP MFA → JWT pair |
+| **Admin** | Email + password → JWT pair |
 
 All protected API endpoints require a valid `Authorization: Bearer <access_token>` header. Role-based access control (RBAC) is enforced via FastAPI dependency injection.
 
@@ -61,21 +61,18 @@ Captains with status `suspended` receive a 403 response even with a valid OTP.
 ## 4. Admin Authentication Flow
 
 ```
-1. POST /api/v1/auth/admin/login
-   Body: { "email": "admin@reisen.in", "password": "••••••••" }
-   → Verifies email exists and password hash matches (bcrypt)
-   → Returns: { "mfa_required": true, "mfa_token": "<short-lived-token>" }
-     (mfa_token valid for 5 minutes, stored in Redis)
-
-2. POST /api/v1/auth/admin/verify-totp
-   Body: { "mfa_token": "<short-lived-token>", "totp_code": "123456" }
-   → Verifies TOTP using pyotp (30-second window, ±1 step tolerance)
-   → Invalidates mfa_token in Redis
-   → Returns: { "access_token": "<jwt>", "token_type": "bearer" }
-   → Sets httpOnly refresh cookie
+POST /api/v1/auth/admin/login
+Body: { "email": "admin@reisen.in", "password": "••••••••" }
+→ Verifies email exists, password hash matches (bcrypt), and account is active
+→ Enforces Redis brute-force rate limit (10 failed attempts / 15 minutes)
+→ Returns: {
+    "access_token": "<jwt>",
+    "refresh_token": "<jwt>",
+    "token_type": "bearer",
+    "user_type": "admin",
+    "user_id": "<uuid>"
+  }
 ```
-
-Admin TOTP secrets are stored encrypted (AES-256) in `Users.totp_secret`. First-time setup generates a QR code URI for authenticator app enrollment.
 
 ---
 

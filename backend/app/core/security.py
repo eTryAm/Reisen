@@ -17,7 +17,6 @@ from typing import Optional, Union
 
 from jose import JWTError, jwt
 from passlib.context import CryptContext
-import pyotp
 
 from app.core.config import get_settings
 
@@ -117,25 +116,6 @@ def hash_otp(otp: str) -> str:
 def verify_otp(plain_otp: str, hashed_otp: str) -> bool:
     """Verify a submitted OTP against its stored hash."""
     return pwd_context.verify(plain_otp, hashed_otp)
-
-
-# ─── TOTP (Admin MFA) ─────────────────────────────────────────────────────────
-
-def generate_totp_secret() -> str:
-    """Generate a base32 secret for TOTP enrollment."""
-    return pyotp.random_base32()
-
-
-def get_totp_uri(secret: str, admin_email: str) -> str:
-    """Generate TOTP provisioning URI for QR code display."""
-    totp = pyotp.TOTP(secret)
-    return totp.provisioning_uri(name=admin_email, issuer_name=settings.TOTP_ISSUER)
-
-
-def verify_totp(secret: str, code: str) -> bool:
-    """Verify a TOTP code. Allows 1 step of drift (30-second window)."""
-    totp = pyotp.TOTP(secret)
-    return totp.verify(code, valid_window=1)
 
 
 # ─── Ride start OTP ───────────────────────────────────────────────────────────

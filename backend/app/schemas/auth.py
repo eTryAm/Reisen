@@ -41,7 +41,6 @@ class OTPResponse(BaseModel):
 class AdminLogin(BaseModel):
     email: str
     password: str
-    totp_code: str
 
     @field_validator("email")
     @classmethod

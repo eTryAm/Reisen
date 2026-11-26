@@ -1,6 +1,5 @@
 """Integration tests for admin login, /auth/me, /admin/dashboard/stats, /admin/rides/live, and passenger emergency contacts."""
 
-import pyotp
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,12 +12,10 @@ from app.services.rbac_seed import seed_roles_and_permissions
 @pytest.mark.asyncio
 async def test_admin_login_auth_me_and_dashboard_endpoints(client, test_db: AsyncSession):
     role_map = await seed_roles_and_permissions(test_db)
-    secret = "JBSWY3DPEHPK3PXP"
     admin_user = User(
         mobile_number="9900000011",
         email="admin@reisen.in",
         hashed_password=hash_password("Admin@Reisen123"),
-        totp_secret=secret,
         user_type=UserType.admin,
         is_active=True,
         is_verified=True,
@@ -29,26 +26,17 @@ async def test_admin_login_auth_me_and_dashboard_endpoints(client, test_db: Asyn
     test_db.add(UserRole(user_id=admin_user.id, role_id=role_map["Super Admin"].id, city_id=None))
     await test_db.commit()
 
-    valid_totp = pyotp.TOTP(secret).now()
-
     # Wrong password -> 401
     bad_pw = await client.post(
         "/api/v1/auth/admin/login",
-        json={"email": "admin@reisen.in", "password": "wrong", "totp_code": valid_totp},
+        json={"email": "admin@reisen.in", "password": "wrong"},
     )
     assert bad_pw.status_code == 401
-
-    # Wrong TOTP -> 401
-    bad_totp = await client.post(
-        "/api/v1/auth/admin/login",
-        json={"email": "admin@reisen.in", "password": "Admin@Reisen123", "totp_code": "000000"},
-    )
-    assert bad_totp.status_code == 401
 
     # Valid login (with extra spaces & uppercase email) -> 200
     ok_res = await client.post(
         "/api/v1/auth/admin/login",
-        json={"email": "  ADMIN@Reisen.IN ", "password": "Admin@Reisen123", "totp_code": valid_totp},
+        json={"email": "  ADMIN@Reisen.IN ", "password": "Admin@Reisen123"},
     )
     assert ok_res.status_code == 200, ok_res.text
     tokens = ok_res.json()

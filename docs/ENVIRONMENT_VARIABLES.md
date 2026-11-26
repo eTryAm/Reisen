@@ -35,7 +35,6 @@
 | `COOKIE_SECURE` | `true` | Automatically enforced `true` in production; cannot be `false` when `ENVIRONMENT=production` |
 | `COOKIE_SAMESITE` | `lax` | SameSite cookie policy (`lax` / `strict` / `none`) |
 | `CORS_ORIGINS` | `https://reisen.youthempowerment.in` | Exact comma-separated allowed browser origins (no trailing slashes, no `*`) |
-| `TOTP_ISSUER` | `Reisen` | Authenticator issuer label for Admin TOTP MFA |
 
 ### Database & Redis
 
@@ -104,7 +103,6 @@
 | `BOOTSTRAP_ADMIN_EMAIL` | `admin@youthempowerment.in` | Initial Super Admin email created idempotently by `scripts.bootstrap_prod` |
 | `BOOTSTRAP_ADMIN_PASSWORD` | *(strong 12+ char secret)* | Initial Super Admin password |
 | `BOOTSTRAP_ADMIN_MOBILE` | `9999999999` | Initial Super Admin mobile number |
-| `BOOTSTRAP_ADMIN_TOTP_SECRET` | *(Base32 TOTP secret)* | Optional MFA secret (auto-generated once if empty) |
 | `SUPPORT_PHONE` | `+91-9999999999` | Displayed support phone |
 | `SUPPORT_EMAIL` | `support@youthempowerment.in` | Support email |
 

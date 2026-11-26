@@ -58,7 +58,7 @@ External APIs (Google Maps Directions/Distance Matrix, SMS provider) are mocked 
 
 ### 2.3 What Is Tested
 
-- **Auth & RBAC (`tests/unit/test_security.py`)**: Password hashing, OTP generation/verification, JWT creation/decoding, TOTP MFA verification.
+- **Auth & RBAC (`tests/unit/test_security.py`)**: Password hashing, OTP generation/verification, JWT creation/decoding.
 - **Geo & Polygon Logic (`tests/unit/test_geo.py`)**: Polygon validation (`<3` points rejected, self-intersecting bowtie polygons rejected, out-of-bounds `[lng, lat]` rejected, auto-closing ring), EWKT/WKB/GeoJSON conversion, operating hours including overnight windows & IANA timezones, haversine distance calculation.
 - **Geographic Management & City Isolation (`tests/integration/test_geographic_management.py`)**:
   - New cities start `is_active=False`, `is_operationally_authorized=False`, with default `CitySettings` and 7 unverified `ComplianceRecord` rows.
@@ -109,7 +109,7 @@ pnpm exec playwright install
 ### 3.2 What Is Tested
 - **Passenger flow**: Login via OTP (dev mode), enter pickup/drop, view fare estimate, book ride, watch live status & map updates, view receipt.
 - **Captain flow**: Login via OTP, toggle online status, accept incoming ride offer, enter ride-start OTP, complete ride, view earnings summary.
-- **Admin flow**: Email + password + TOTP login, approve/reject captain KYC documents, create/edit service zone and fare config, verify city-scoped isolation.
+- **Admin flow**: Email + password login, approve/reject captain KYC documents, create/edit service zone and fare config, verify city-scoped isolation.
 
 ### 3.3 Running Frontend Tests
 
@@ -238,10 +238,6 @@ Use **seeded Captain Vikram Nair** (already approved for Bengaluru):
 3. **Admin Approval & Live Unblock**:
    - Open `http://localhost:3000/auth/admin` in an Admin browser window
    - Email: `admin@reisen.in` | Password: `Admin@Reisen123`
-   - Generate 6-digit TOTP code in PowerShell / Python:
-     ```powershell
-     python -c "import pyotp; print(pyotp.TOTP('JBSWY3DPEHPK3PXP').now())"
-     ```
    - Go to **Captains** (`/admin/captains`), ensure top-right **City Scope** is **All Cities** (or **Bengaluru**)
    - Click **Approve** on the new captain (approving automatically marks any submitted minimal KYC docs as `approved` too)
    - Without refreshing, the **Captain Window** (`/captain`) updates live via WebSocket to **Approved** — toggle **Online** to start accepting rides!

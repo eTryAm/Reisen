@@ -55,7 +55,7 @@ FastAPI returns JSON error objects with a `detail` field (string or validation e
 | Status | Meaning | Example Response |
 |---|---|---|
 | `400 Bad Request` | Business rule violation (e.g., invalid polygon, incomplete compliance, invalid state transition) | `{"detail": "Cannot authorize city: missing required compliance records: aggregator_license, insurance_requirement"}` |
-| `401 Unauthorized` | Missing, malformed, expired, or revoked JWT; invalid OTP/password/TOTP | `{"detail": "Could not validate credentials"}` |
+| `401 Unauthorized` | Missing, malformed, expired, or revoked JWT; invalid OTP/password | `{"detail": "Could not validate credentials"}` |
 | `403 Forbidden` | Insufficient permission, wrong user type, suspended account, or cross-city access denied | `{"detail": "Access denied for city <uuid>"}` |
 | `404 Not Found` | Resource does not exist or is soft-deleted | `{"detail": "City not found"}` |
 | `409 Conflict` | Duplicate unique resource (e.g., duplicate city/zone slug or registration number) | `{"detail": "Zone with slug 'indiranagar' already exists in this city"}` |
@@ -121,14 +121,13 @@ Verify OTP and return JWT tokens (`user_type: "captain"`). Rejects with `403 For
 ---
 
 ### `POST /auth/admin/login`
-Authenticate an admin account using email, password, and 6-digit TOTP MFA code.
+Authenticate an admin account using email and password.
 
 **Request:**
 ```json
 {
   "email": "admin@reisen.in",
-  "password": "StrongAdminPassword!",
-  "totp_code": "123456"
+  "password": "StrongAdminPassword!"
 }
 ```
 

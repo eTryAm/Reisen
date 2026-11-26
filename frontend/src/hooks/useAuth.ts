@@ -103,7 +103,7 @@ export function useAdminLogin() {
     onError: (err) => {
       toast.error(
         "Authentication failed",
-        extractApiErrorMessage(err, "Invalid credentials or TOTP code.")
+        extractApiErrorMessage(err, "Invalid email or password.")
       );
     },
   });

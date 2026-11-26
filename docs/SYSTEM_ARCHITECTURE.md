@@ -118,7 +118,7 @@ Connection state (which captain/passenger is connected to which WebSocket worker
 See [`AUTHENTICATION_AND_PERMISSIONS.md`](AUTHENTICATION_AND_PERMISSIONS.md) for the full specification. Summary:
 
 1. **Passengers & Captains**: Mobile number → OTP SMS → verify → receive JWT pair.
-2. **Admins**: Email + password → TOTP MFA → receive JWT pair.
+2. **Admins**: Email + password → receive JWT pair.
 3. All protected endpoints require a valid `Authorization: Bearer <access_token>` header.
 4. The access token expires in **15 minutes**; a refresh token (httpOnly cookie, 7 days) issues a new pair.
 5. RBAC is enforced via FastAPI dependencies that inspect the token's `roles` and `permissions` claims.
@@ -174,4 +174,3 @@ Each module uses only its own models and repositories. Cross-module calls go thr
 | **Google Maps Distance Matrix** | Multi-captain proximity ranking | Backend — assignment engine |
 | **SMS OTP Provider** | OTP delivery (MSG91 / Twilio / Fast2SMS) | Pluggable `SMSProvider` interface |
 | **Firebase Cloud Messaging** | Push notifications to captain/passenger apps | `app/tasks/notifications.py` |
-| **TOTP (pyotp)** | Admin MFA | Backend — `app/core/security.py` |

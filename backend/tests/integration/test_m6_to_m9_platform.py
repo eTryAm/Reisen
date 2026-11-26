@@ -697,7 +697,6 @@ async def test_m10_maps_status_uses_geoapify_and_ors_in_production_and_blocks_de
 
 @pytest.mark.asyncio
 async def test_m10_admin_login_brute_force_rate_limit(client):
-    import pyotp
     from uuid import uuid4
     from app.core.database import get_db
     from app.core.security import hash_password
@@ -707,7 +706,6 @@ async def test_m10_admin_login_brute_force_rate_limit(client):
 
     unique_hex = uuid4().hex[:8]
     email = f"sec_admin_{unique_hex}@reisen.in"
-    totp_secret = pyotp.random_base32()
 
     db_dep = app.dependency_overrides.get(get_db, get_db)
     db_gen = db_dep()
@@ -718,7 +716,6 @@ async def test_m10_admin_login_brute_force_rate_limit(client):
             mobile_number=f"99{int(unique_hex, 16) % 100000000:08d}",
             email=email,
             hashed_password=hash_password("CorrectAdminPass!123"),
-            totp_secret=totp_secret,
             user_type=UserType.admin,
             is_active=True,
             is_verified=True,
@@ -736,7 +733,6 @@ async def test_m10_admin_login_brute_force_rate_limit(client):
         json={
             "email": email,
             "password": "CorrectAdminPass!123",
-            "totp_code": pyotp.TOTP(totp_secret).now(),
         },
     )
     assert ok_res.status_code == 200
@@ -748,7 +744,6 @@ async def test_m10_admin_login_brute_force_rate_limit(client):
             json={
                 "email": email,
                 "password": f"WrongPass_{i}",
-                "totp_code": "000000",
             },
         )
         assert bad_res.status_code == 401
@@ -758,7 +753,6 @@ async def test_m10_admin_login_brute_force_rate_limit(client):
         json={
             "email": email,
             "password": "CorrectAdminPass!123",
-            "totp_code": pyotp.TOTP(totp_secret).now(),
         },
     )
     assert locked_res.status_code == 429

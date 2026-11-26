@@ -1,7 +1,7 @@
 """
 Authentication endpoints:
 - Passenger & Captain mobile OTP request/verify
-- Admin email + password + TOTP login
+- Admin email + password login
 - Token refresh & logout
 """
 
@@ -26,7 +26,6 @@ from app.core.security import (
     hash_otp,
     verify_otp,
     verify_password,
-    verify_totp,
 )
 from app.models.captain import Captain
 from app.models.passenger import Passenger
@@ -226,7 +225,7 @@ async def admin_login(
     db: AsyncSession = Depends(get_db),
     redis: aioredis.Redis = Depends(get_redis),
 ):
-    """Authenticate admin user with email, password, TOTP MFA, and brute-force rate limit."""
+    """Authenticate admin user with email, password, and brute-force rate limit."""
     email_norm = payload.email.strip().lower()
     client_ip = request.client.host if request.client else "unknown"
     fail_key = f"admin_login_fail:{email_norm}:{client_ip}"
@@ -256,13 +255,6 @@ async def admin_login(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is deactivated",
-        )
-    if not user.totp_secret or not verify_totp(user.totp_secret, payload.totp_code):
-        await redis.incr(fail_key)
-        await redis.expire(fail_key, 900)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid MFA code",
         )
 
     await redis.delete(fail_key)
