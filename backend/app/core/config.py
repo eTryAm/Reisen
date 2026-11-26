@@ -90,7 +90,12 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> List[str]:
-        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        origins: List[str] = []
+        for raw in self.CORS_ORIGINS.split(","):
+            cleaned = raw.strip().strip('"').strip("'").rstrip("/")
+            if cleaned:
+                origins.append(cleaned)
+        return origins
 
     # Admin MFA
     TOTP_ISSUER: str = "Reisen"

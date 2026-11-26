@@ -12,6 +12,10 @@ import json
 import os
 from typing import Any, Optional
 
+# Isolate tests from external mapping keys stored in local backend/.env
+os.environ["GEOAPIFY_API_KEY"] = ""
+os.environ["OPENROUTESERVICE_API_KEY"] = ""
+
 from httpx import ASGITransport, AsyncClient
 import pytest_asyncio
 from shapely import wkb as shapely_wkb

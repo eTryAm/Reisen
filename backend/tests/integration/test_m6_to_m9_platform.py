@@ -529,6 +529,15 @@ async def test_m10_production_config_validation_and_ready_health(client, monkeyp
         )
     )
 
+    # Trailing slashes in CORS_ORIGINS are normalized cleanly for browser Origin matching
+    normalized_cors_settings = base_settings.model_copy(
+        update={"CORS_ORIGINS": "https://reisen-sage.vercel.app/, https://reisen.youthempowerment.in/"}
+    )
+    assert normalized_cors_settings.cors_origins_list == [
+        "https://reisen-sage.vercel.app",
+        "https://reisen.youthempowerment.in",
+    ]
+
     # /health/ready marks production degraded (503) when SMS_PROVIDER=development
     monkeypatch.setattr(base_settings, "ENVIRONMENT", "production")
     monkeypatch.setattr(base_settings, "SMS_PROVIDER", "development")
