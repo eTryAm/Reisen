@@ -51,6 +51,9 @@ export function extractApiErrorMessage(
     if (err.response?.status === 401) {
       return "Unauthorized: please sign in as an administrator.";
     }
+    if (err.code === "ECONNABORTED") {
+      return "Request timed out while waiting for the server. If the server was waking up, please try again.";
+    }
     if (err.message) return err.message;
   }
   if (err instanceof Error && err.message) return err.message;

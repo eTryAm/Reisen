@@ -82,7 +82,7 @@ class ApiClient {
   constructor() {
     this.client = axios.create({
       baseURL: `${getApiBaseUrl()}/api/v1`,
-      timeout: 15000,
+      timeout: 45000,
       headers: { "Content-Type": "application/json" },
     });
 
@@ -130,7 +130,8 @@ class ApiClient {
 
             const { data } = await axios.post<{ access_token: string }>(
               `${getApiBaseUrl()}/api/v1/auth/refresh`,
-              { refresh_token: refreshToken }
+              { refresh_token: refreshToken },
+              { timeout: 45000 }
             );
 
             this.setAccessToken(data.access_token);

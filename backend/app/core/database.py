@@ -48,6 +48,10 @@ def build_async_database_config(raw_url: str) -> tuple[str, dict[str, Any]]:
 
     clean_query = urlencode(query, doseq=True)
     normalized_url = urlunparse(parsed._replace(query=clean_query))
+    if normalized_url.startswith("postgresql+asyncpg://"):
+        connect_args.setdefault("timeout", 10)
+        connect_args.setdefault("command_timeout", 15)
+
     return normalized_url, connect_args
 
 
@@ -74,14 +78,22 @@ def build_sync_database_url(raw_url: str) -> str:
 async_db_url, async_connect_args = build_async_database_config(settings.DATABASE_URL)
 
 # Async engine for FastAPI application
-engine = create_async_engine(
-    async_db_url,
-    echo=settings.is_development,
-    pool_size=10,
-    max_overflow=20,
-    pool_pre_ping=True,
-    connect_args=async_connect_args,
-)
+engine_kwargs: dict[str, Any] = {
+    "echo": settings.is_development,
+    "pool_pre_ping": True,
+    "pool_recycle": 240,
+    "connect_args": async_connect_args,
+}
+if not async_db_url.startswith("sqlite"):
+    engine_kwargs.update(
+        {
+            "pool_size": 10,
+            "max_overflow": 20,
+            "pool_timeout": 15,
+        }
+    )
+
+engine = create_async_engine(async_db_url, **engine_kwargs)
 
 AsyncSessionLocal = async_sessionmaker(
     engine,

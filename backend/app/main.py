@@ -23,7 +23,7 @@ import structlog
 from app.api.v1.router import api_router
 from app.core.config import get_settings, validate_production_settings
 from app.core.database import AsyncSessionLocal, get_db
-from app.core.redis import get_redis
+from app.core.redis import get_redis, redis_pool
 from app.models.passenger import Passenger
 from app.services.maps_service import get_maps_health_summary, get_maps_provider
 from app.services.otp_service import NotificationOTPService
@@ -55,7 +55,7 @@ async def _run_ride_expiry_sweep() -> None:
     lock_acquired = False
     sweep_interval = max(5, settings.RIDE_EXPIRY_SWEEP_SECONDS)
     try:
-        lock_client = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+        lock_client = aioredis.Redis(connection_pool=redis_pool)
         lock_acquired = bool(
             await lock_client.set(
                 "reisen:lock:ride_expiry_sweep",

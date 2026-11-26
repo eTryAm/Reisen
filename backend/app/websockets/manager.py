@@ -38,7 +38,13 @@ class ConnectionManager:
         if settings.ENVIRONMENT == "testing" or self._listener_task is not None:
             return
         try:
-            client = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+            client = aioredis.from_url(
+                settings.REDIS_URL,
+                decode_responses=True,
+                socket_connect_timeout=5,
+                health_check_interval=30,
+                retry_on_timeout=True,
+            )
             await client.ping()
             pubsub = client.pubsub()
             await pubsub.subscribe(WS_PUBSUB_CHANNEL)
