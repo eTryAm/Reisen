@@ -1,0 +1,335 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiClient } from "@/lib/api-client";
+import { extractApiErrorMessage } from "@/hooks/useGeography";
+import {
+  CaptainActiveRide,
+  CaptainDetail,
+  CaptainDocument,
+  CaptainEarningsSummary,
+  CaptainRideHistoryItem,
+  CaptainRideOffer,
+  CaptainVehicle,
+  PaginatedResponse,
+} from "@/types";
+import { toast } from "@/components/ui/Toast";
+
+export function useCaptainProfile() {
+  return useQuery({
+    queryKey: ["captain", "profile"],
+    queryFn: () => apiClient.get<CaptainDetail>("/captains/me"),
+    retry: 1,
+  });
+}
+
+export function useUpdateCaptainProfile() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: {
+      full_name?: string | null;
+      email?: string | null;
+      city_id?: string | null;
+    }) => apiClient.put<CaptainDetail>("/captains/me", payload),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["captain", "profile"], updated);
+      toast.success("Captain profile updated");
+    },
+    onError: (err) => {
+      toast.error("Failed to update profile", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useUpsertCaptainVehicle() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: {
+      registration_number: string;
+      make: string;
+      model: string;
+      color: string;
+      year: number;
+      vehicle_type?: string;
+    }) => apiClient.post<CaptainVehicle>("/captains/me/vehicle", payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["captain", "profile"] });
+      toast.success("Vehicle details saved");
+    },
+    onError: (err) => {
+      toast.error("Failed to save vehicle", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useToggleCaptainAvailability() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: {
+      is_online: boolean;
+      latitude?: number;
+      longitude?: number;
+    }) => apiClient.patch<CaptainDetail>("/captains/me/availability", payload),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["captain", "profile"], data);
+      queryClient.invalidateQueries({ queryKey: ["captain", "offers"] });
+      toast.success(
+        data.is_online ? "You are now online" : "You are now offline"
+      );
+    },
+    onError: (err) => {
+      toast.error("Cannot change availability", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useUpdateCaptainLocation() {
+  return useMutation({
+    mutationFn: (payload: {
+      latitude: number;
+      longitude: number;
+      accuracy_meters?: number;
+      ride_id?: string | null;
+    }) => apiClient.post("/captains/me/location", payload),
+  });
+}
+
+export function useCaptainOffers(enabled: boolean) {
+  return useQuery({
+    queryKey: ["captain", "offers"],
+    queryFn: () => apiClient.get<CaptainRideOffer[]>("/captains/me/offers"),
+    enabled,
+    staleTime: 0,
+    refetchInterval: enabled ? 4000 : false,
+    retry: 1,
+  });
+}
+
+export function useCaptainActiveRide() {
+  return useQuery({
+    queryKey: ["captain", "active-ride"],
+    queryFn: () =>
+      apiClient.get<CaptainActiveRide | null>("/captains/me/rides/active"),
+    staleTime: 0,
+    refetchInterval: (query) => (query.state.data ? 4000 : false),
+    retry: 1,
+  });
+}
+
+export function useAcceptRideOffer() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (requestId: string) =>
+      apiClient.post<CaptainActiveRide>(
+        `/captains/me/rides/${requestId}/accept`
+      ),
+    onSuccess: (activeRide) => {
+      queryClient.setQueryData(["captain", "active-ride"], activeRide);
+      queryClient.invalidateQueries({ queryKey: ["captain", "offers"] });
+      queryClient.invalidateQueries({ queryKey: ["captain", "profile"] });
+      toast.success("Ride accepted!", "Head to the pickup location.");
+    },
+    onError: (err) => {
+      queryClient.invalidateQueries({ queryKey: ["captain", "offers"] });
+      toast.error("Could not accept ride", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useDeclineRideOffer() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (requestId: string) =>
+      apiClient.post(`/captains/me/rides/${requestId}/decline`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["captain", "offers"] });
+      toast.info("Ride offer declined");
+    },
+    onError: (err) => {
+      toast.error("Failed to decline offer", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useCaptainRideArriving() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (rideOrRequestId: string) =>
+      apiClient.post<CaptainActiveRide>(
+        `/captains/me/rides/${rideOrRequestId}/arriving`
+      ),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["captain", "active-ride"], updated);
+      toast.success("Status updated: On the way to pickup");
+    },
+    onError: (err) => {
+      toast.error("Failed to update status", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useCaptainRideArrived() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (rideOrRequestId: string) =>
+      apiClient.post<CaptainActiveRide>(
+        `/captains/me/rides/${rideOrRequestId}/arrived`
+      ),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["captain", "active-ride"], updated);
+      toast.success("Marked arrived at pickup", "Ask passenger for 4-digit PIN.");
+    },
+    onError: (err) => {
+      toast.error("Failed to update status", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useCaptainRideStart() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      rideOrRequestId,
+      otp,
+    }: {
+      rideOrRequestId: string;
+      otp: string;
+    }) =>
+      apiClient.post<CaptainActiveRide>(
+        `/captains/me/rides/${rideOrRequestId}/start`,
+        { otp }
+      ),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["captain", "active-ride"], updated);
+      toast.success("PIN verified — ride started!");
+    },
+    onError: (err) => {
+      toast.error("Invalid Start-Ride PIN", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useCaptainRideComplete() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      rideOrRequestId,
+      actualDistanceKm,
+    }: {
+      rideOrRequestId: string;
+      actualDistanceKm?: number;
+    }) =>
+      apiClient.post<CaptainActiveRide>(
+        `/captains/me/rides/${rideOrRequestId}/complete`,
+        actualDistanceKm !== undefined
+          ? { actual_distance_km: actualDistanceKm }
+          : {}
+      ),
+    onSuccess: () => {
+      queryClient.setQueryData(["captain", "active-ride"], null);
+      queryClient.invalidateQueries({ queryKey: ["captain", "rides"] });
+      queryClient.invalidateQueries({ queryKey: ["captain", "earnings"] });
+      queryClient.invalidateQueries({ queryKey: ["captain", "profile"] });
+      queryClient.invalidateQueries({ queryKey: ["captain", "offers"] });
+      toast.success("Ride completed!", "Earnings and ledger updated.");
+    },
+    onError: (err) => {
+      toast.error("Could not complete ride", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useCaptainRideCancel() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      rideOrRequestId,
+      reason,
+    }: {
+      rideOrRequestId: string;
+      reason?: string;
+    }) =>
+      apiClient.post(
+        `/captains/me/rides/${rideOrRequestId}/cancel`,
+        reason ? { reason } : {}
+      ),
+    onSuccess: () => {
+      queryClient.setQueryData(["captain", "active-ride"], null);
+      queryClient.invalidateQueries({ queryKey: ["captain", "profile"] });
+      queryClient.invalidateQueries({ queryKey: ["captain", "rides"] });
+      queryClient.invalidateQueries({ queryKey: ["captain", "offers"] });
+      toast.info("Ride cancelled");
+    },
+    onError: (err) => {
+      toast.error("Could not cancel ride", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useCaptainEarnings() {
+  return useQuery({
+    queryKey: ["captain", "earnings"],
+    queryFn: () => apiClient.get<CaptainEarningsSummary>("/captains/me/earnings"),
+    retry: 1,
+  });
+}
+
+export function useCaptainRides(page = 1, size = 10) {
+  return useQuery({
+    queryKey: ["captain", "rides", page, size],
+    queryFn: () =>
+      apiClient.get<PaginatedResponse<CaptainRideHistoryItem>>(
+        "/captains/me/rides",
+        { page, size }
+      ),
+    retry: 1,
+  });
+}
+
+export function useCaptainDocuments() {
+  return useQuery({
+    queryKey: ["captain", "documents"],
+    queryFn: () => apiClient.get<CaptainDocument[]>("/captains/me/documents"),
+    retry: 1,
+  });
+}
+
+export function useUploadCaptainDocument() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      documentType,
+      file,
+    }: {
+      documentType: string;
+      file: File;
+    }) => {
+      const formData = new FormData();
+      formData.append("document_type", documentType);
+      formData.append("file", file);
+      return apiClient.postForm<CaptainDocument>(
+        "/captains/me/documents",
+        formData
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["captain", "documents"] });
+      queryClient.invalidateQueries({ queryKey: ["captain", "profile"] });
+      toast.success("Document uploaded for review");
+    },
+    onError: (err) => {
+      toast.error("Upload failed", extractApiErrorMessage(err));
+    },
+  });
+}

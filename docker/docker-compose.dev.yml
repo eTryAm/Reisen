@@ -1,0 +1,37 @@
+name: reisen-dev
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: reisen_postgres
+    environment:
+      POSTGRES_USER: reisen
+      POSTGRES_PASSWORD: reisen_dev_pass
+      POSTGRES_DB: reisen_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - reisen_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reisen -d reisen_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: reisen_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - reisen_redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  reisen_pgdata:
+  reisen_redis_data:

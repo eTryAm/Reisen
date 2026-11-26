@@ -1,0 +1,420 @@
+import Link from "next/link";
+import {
+  Bike,
+  Clock,
+  ShieldCheck,
+  IndianRupee,
+  MapPin,
+  ArrowRight,
+  Phone,
+  Mail,
+  CheckCircle2,
+  Navigation,
+} from "lucide-react";
+
+const features = [
+  {
+    icon: Clock,
+    title: "Fast Pickup",
+    description:
+      "Get matched with the nearest verified captain in seconds and zip past traffic congestion to reach on time.",
+  },
+  {
+    icon: ShieldCheck,
+    title: "Safe Rides",
+    description:
+      "Every captain undergoes strict KYC, driving licence verification, and live GPS tracking with SOS support.",
+  },
+  {
+    icon: IndianRupee,
+    title: "Transparent Pricing",
+    description:
+      "See your exact fare upfront before you book. No hidden fees, no surprise surge shocks.",
+  },
+];
+
+const steps = [
+  {
+    number: "01",
+    title: "Enter your destination",
+    description:
+      "Pin your pickup and drop-off points on the map and review your upfront fare estimate.",
+  },
+  {
+    number: "02",
+    title: "Match with a Captain",
+    description:
+      "A nearby verified Reisen captain accepts your ride and heads straight to your pickup spot.",
+  },
+  {
+    number: "03",
+    title: "Hop on & arrive fast",
+    description:
+      "Verify your ride PIN, put on the complimentary helmet, and glide through traffic safely.",
+  },
+];
+
+const cities = [
+  { name: "Bengaluru", status: "Active" },
+  { name: "Hyderabad", status: "Active" },
+  { name: "Pune", status: "Active" },
+  { name: "Jaipur", status: "Launching Soon" },
+  { name: "Indore", status: "Launching Soon" },
+  { name: "Chennai", status: "Launching Soon" },
+];
+
+export default function LandingPage() {
+  return (
+    <div className="flex min-h-screen flex-col bg-surface-primary">
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-40 border-b border-surface-border/70 bg-white/90 backdrop-blur-md">
+        <div className="page-container flex h-16 items-center justify-between">
+          <Link href="/" className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500 text-white shadow-sm">
+              <Bike className="h-5 w-5" />
+            </div>
+            <span className="text-xl font-extrabold tracking-tight text-text-primary">
+              Reisen
+            </span>
+          </Link>
+
+          <nav className="hidden items-center gap-8 text-sm font-medium text-text-secondary md:flex">
+            <a href="#features" className="hover:text-brand-600 transition-colors">
+              Why Reisen
+            </a>
+            <a href="#how-it-works" className="hover:text-brand-600 transition-colors">
+              How it Works
+            </a>
+            <a href="#cities" className="hover:text-brand-600 transition-colors">
+              Cities
+            </a>
+          </nav>
+
+          <div className="flex items-center gap-3">
+            <Link
+              href="/auth/captain"
+              className="hidden rounded-lg px-3.5 py-2 text-sm font-medium text-text-secondary transition-colors hover:bg-surface-tertiary hover:text-text-primary sm:inline-flex"
+            >
+              Captain Login
+            </Link>
+            <Link
+              href="/auth/passenger"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-600"
+            >
+              Book a Ride
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1">
+        {/* Hero Section */}
+        <section className="relative overflow-hidden bg-gradient-to-br from-brand-500 via-brand-600 to-brand-800 py-20 text-white lg:py-28">
+          <div className="pointer-events-none absolute -right-24 -top-24 h-96 w-96 rounded-full bg-white/10 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-24 left-10 h-72 w-72 rounded-full bg-brand-300/20 blur-3xl" />
+
+          <div className="page-container relative grid items-center gap-12 lg:grid-cols-2">
+            <div className="space-y-6">
+              <div className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-semibold uppercase tracking-wider text-white backdrop-blur-sm">
+                <Navigation className="h-3.5 w-3.5" />
+                India&apos;s Bike-Only Ride Platform
+              </div>
+
+              <h1 className="text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-6xl">
+                Your City. Your Ride.{" "}
+                <span className="text-brand-100">Reisen.</span>
+              </h1>
+
+              <p className="max-w-xl text-base leading-relaxed text-brand-50 sm:text-lg">
+                Skip gridlock and cut your daily commute in half. Affordable,
+                helmet-safe bike rides across Indian cities — ready in minutes at
+                your doorstep.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-4 pt-2">
+                <Link
+                  href="/ride"
+                  className="inline-flex items-center gap-2 rounded-xl bg-white px-6 py-3.5 text-base font-bold text-brand-600 shadow-lg transition-all hover:bg-brand-50"
+                >
+                  Book a Ride
+                  <ArrowRight className="h-5 w-5" />
+                </Link>
+                <Link
+                  href="/captain"
+                  className="inline-flex items-center gap-2 rounded-xl border-2 border-white/60 bg-white/10 px-6 py-3.5 text-base font-semibold text-white backdrop-blur-sm transition-all hover:bg-white/20"
+                >
+                  Become a Captain
+                </Link>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-6 pt-4 text-sm text-brand-100">
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 text-white" />
+                  100% Verified Captains
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 text-white" />
+                  Helmet Included
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 text-white" />
+                  Live GPS Tracking
+                </span>
+              </div>
+            </div>
+
+            {/* Hero Visual Card */}
+            <div className="flex justify-center lg:justify-end">
+              <div className="w-full max-w-md rounded-3xl border border-white/20 bg-white/10 p-8 backdrop-blur-md shadow-2xl">
+                <div className="flex flex-col items-center justify-center rounded-2xl bg-white p-8 text-center text-text-primary shadow-card">
+                  <div className="mb-5 flex h-24 w-24 items-center justify-center rounded-full bg-brand-50 text-brand-500 ring-8 ring-brand-100/60">
+                    <Bike className="h-12 w-12" />
+                  </div>
+                  <h2 className="text-xl font-bold text-text-primary">
+                    2-Min Average Pickup
+                  </h2>
+                  <p className="mt-2 text-sm text-text-secondary">
+                    Beat peak-hour traffic with dedicated two-wheeler captains
+                    across busy corridors.
+                  </p>
+                  <div className="mt-6 grid w-full grid-cols-3 gap-3 border-t border-surface-border pt-5 text-center">
+                    <div>
+                      <p className="text-lg font-extrabold text-brand-600">₹15</p>
+                      <p className="text-xs text-text-muted">Base Fare</p>
+                    </div>
+                    <div>
+                      <p className="text-lg font-extrabold text-brand-600">4.8★</p>
+                      <p className="text-xs text-text-muted">Avg Rating</p>
+                    </div>
+                    <div>
+                      <p className="text-lg font-extrabold text-brand-600">24/7</p>
+                      <p className="text-xs text-text-muted">SOS Support</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Features Section */}
+        <section id="features" className="py-20 bg-surface-primary">
+          <div className="page-container">
+            <div className="mx-auto max-w-2xl text-center">
+              <span className="text-xs font-bold uppercase tracking-widest text-brand-600">
+                Built for Indian Commuters
+              </span>
+              <h2 className="mt-2 text-3xl font-bold text-text-primary sm:text-4xl">
+                Why ride with Reisen?
+              </h2>
+              <p className="mt-3 text-base text-text-secondary">
+                Designed from the ground up for quick urban hops, last-mile metro
+                connections, and daily office commutes.
+              </p>
+            </div>
+
+            <div className="mt-14 grid gap-8 md:grid-cols-3">
+              {features.map((feature) => {
+                const Icon = feature.icon;
+                return (
+                  <div
+                    key={feature.title}
+                    className="rounded-2xl border border-surface-border bg-surface-primary p-7 shadow-card transition-all hover:-translate-y-1 hover:shadow-hover"
+                  >
+                    <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-xl bg-brand-50 text-brand-500">
+                      <Icon className="h-6 w-6" />
+                    </div>
+                    <h3 className="text-xl font-semibold text-text-primary">
+                      {feature.title}
+                    </h3>
+                    <p className="mt-2.5 text-sm leading-relaxed text-text-secondary">
+                      {feature.description}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* How It Works Section */}
+        <section id="how-it-works" className="bg-surface-secondary py-20 border-y border-surface-border">
+          <div className="page-container">
+            <div className="mx-auto max-w-2xl text-center">
+              <span className="text-xs font-bold uppercase tracking-widest text-brand-600">
+                Simple & Seamless
+              </span>
+              <h2 className="mt-2 text-3xl font-bold text-text-primary sm:text-4xl">
+                How Reisen works
+              </h2>
+              <p className="mt-3 text-base text-text-secondary">
+                From doorstep to destination in three effortless steps.
+              </p>
+            </div>
+
+            <div className="mt-14 grid gap-8 md:grid-cols-3">
+              {steps.map((step) => (
+                <div
+                  key={step.number}
+                  className="relative rounded-2xl border border-surface-border bg-surface-primary p-7 shadow-card"
+                >
+                  <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-full bg-brand-500 text-base font-bold text-white shadow-sm">
+                    {step.number}
+                  </div>
+                  <h3 className="text-lg font-semibold text-text-primary">
+                    {step.title}
+                  </h3>
+                  <p className="mt-2 text-sm leading-relaxed text-text-secondary">
+                    {step.description}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* City Availability Section */}
+        <section id="cities" className="py-20 bg-surface-primary">
+          <div className="page-container">
+            <div className="rounded-3xl border border-surface-border bg-surface-secondary p-8 sm:p-12">
+              <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-brand-600">
+                    <MapPin className="h-3.5 w-3.5" />
+                    City Network
+                  </span>
+                  <h2 className="mt-2 text-2xl font-bold text-text-primary sm:text-3xl">
+                    Currently serving select cities in India. Expanding soon.
+                  </h2>
+                  <p className="mt-2 max-w-xl text-sm text-text-secondary">
+                    Operating in full compliance with state aggregator guidelines
+                    and verified service zones.
+                  </p>
+                </div>
+                <Link
+                  href="/auth/captain"
+                  className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-slate-800"
+                >
+                  Drive in your city
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              </div>
+
+              <div className="mt-8 grid gap-4 sm:grid-cols-2 md:grid-cols-3">
+                {cities.map((city) => (
+                  <div
+                    key={city.name}
+                    className="flex items-center justify-between rounded-xl border border-surface-border bg-surface-primary px-5 py-4"
+                  >
+                    <div className="flex items-center gap-3">
+                      <MapPin className="h-4 w-4 text-brand-500" />
+                      <span className="font-semibold text-text-primary">
+                        {city.name}
+                      </span>
+                    </div>
+                    <span
+                      className={
+                        city.status === "Active"
+                          ? "rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800"
+                          : "rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800"
+                      }
+                    >
+                      {city.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Footer */}
+      <footer className="border-t border-surface-border bg-slate-950 py-12 text-slate-300">
+        <div className="page-container">
+          <div className="grid gap-10 md:grid-cols-4">
+            <div className="space-y-3 md:col-span-2">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-500 text-white">
+                  <Bike className="h-4 w-4" />
+                </div>
+                <span className="text-lg font-bold text-white">Reisen</span>
+              </div>
+              <p className="max-w-sm text-sm text-slate-400">
+                Fast, reliable, and safe bike-only ride hailing built for Indian
+                cities.
+              </p>
+              <div className="flex flex-wrap gap-5 pt-2 text-sm text-slate-400">
+                <span className="flex items-center gap-1.5">
+                  <Phone className="h-4 w-4 text-brand-400" />
+                  +91 80 4568 9000
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <Mail className="h-4 w-4 text-brand-400" />
+                  support@reisen.in
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <h4 className="text-sm font-semibold text-white">Applications</h4>
+              <ul className="space-y-2 text-sm">
+                <li>
+                  <Link href="/ride" className="hover:text-brand-400 transition-colors">
+                    Passenger App
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/captain" className="hover:text-brand-400 transition-colors">
+                    Captain Portal
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/admin" className="hover:text-brand-400 transition-colors">
+                    Admin Console
+                  </Link>
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-3">
+              <h4 className="text-sm font-semibold text-white">Sign In</h4>
+              <ul className="space-y-2 text-sm">
+                <li>
+                  <Link
+                    href="/auth/passenger"
+                    className="hover:text-brand-400 transition-colors"
+                  >
+                    Passenger Login
+                  </Link>
+                </li>
+                <li>
+                  <Link
+                    href="/auth/captain"
+                    className="hover:text-brand-400 transition-colors"
+                  >
+                    Captain Login
+                  </Link>
+                </li>
+                <li>
+                  <Link
+                    href="/auth/admin"
+                    className="hover:text-brand-400 transition-colors"
+                  >
+                    Admin Sign In
+                  </Link>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="mt-10 flex flex-col items-center justify-between gap-4 border-t border-slate-800 pt-6 text-xs text-slate-500 sm:flex-row">
+            <p>© {new Date().getFullYear()} Reisen Mobility Pvt. Ltd. All rights reserved.</p>
+            <p>Bike-Only Urban Mobility • India</p>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

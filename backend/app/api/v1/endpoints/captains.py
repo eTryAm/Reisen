@@ -1,0 +1,543 @@
+"""Captain profile, vehicle, documents, availability, GPS, offers, and ride execution endpoints."""
+
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+from typing import Any, List, Optional
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
+import redis.asyncio as aioredis
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.database import get_db
+from app.core.rbac import get_current_user, require_captain
+from app.core.redis import get_redis
+from app.models.captain import Captain, CaptainDocument, CaptainStatus, DocumentStatus, DocumentType, Vehicle
+from app.models.city import City
+from app.models.passenger import Passenger
+from app.models.ride import LocationUpdate, Ride, RideRequest, RideRequestStatus
+from app.models.user import User, UserProfile
+from app.schemas.captain import (
+    AvailabilityUpdate,
+    CaptainActiveRideResponse,
+    CaptainCancelRideRequest,
+    CaptainDetailResponse,
+    CaptainDocumentResponse,
+    CaptainLocationUpdateRequest,
+    CaptainOfferResponse,
+    CaptainProfileUpdate,
+    CompleteRideRequest,
+    StartRideOTPRequest,
+    VehicleResponse,
+    VehicleUpsertRequest,
+)
+from app.services.captain_tracking_service import CaptainTrackingService
+from app.services.ride_engine_service import (
+    accept_ride_offer,
+    build_captain_detail,
+    cancel_ride_by_captain,
+    complete_ride,
+    decline_ride_offer,
+    get_captain_active_ride,
+    get_captain_earnings_summary,
+    get_captain_rides_paginated,
+    get_open_offers_for_captain,
+    mark_captain_arrived,
+    mark_captain_arriving,
+    verify_and_start_ride,
+)
+from app.websockets.manager import ws_manager
+
+router = APIRouter()
+settings = get_settings()
+
+
+async def _get_captain(user: User, db: AsyncSession) -> Captain:
+    captain = (
+        await db.execute(select(Captain).where(Captain.user_id == user.id))
+    ).scalar_one_or_none()
+    if not captain:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Captain profile not found")
+    return captain
+
+
+@router.get("/me", response_model=CaptainDetailResponse)
+async def get_my_profile(
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Get captain profile with city, user details, online block reason, documents, and vehicles."""
+    captain = await _get_captain(current_user, db)
+    return await build_captain_detail(captain, db)
+
+
+@router.put("/me", response_model=CaptainDetailResponse)
+async def update_my_profile(
+    payload: CaptainProfileUpdate,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Update captain profile, validating city is active and operationally authorized."""
+    captain = await _get_captain(current_user, db)
+    if payload.email is not None:
+        current_user.email = payload.email.strip() or None
+
+    if payload.city_id is not None:
+        city = (
+            await db.execute(
+                select(City).where(City.id == payload.city_id, City.deleted_at.is_(None))
+            )
+        ).scalar_one_or_none()
+        if not city:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected city not found")
+        if not (city.is_active and city.is_operationally_authorized):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected city is not active and operationally authorized",
+            )
+        captain.city_id = payload.city_id
+
+    if payload.full_name is not None:
+        profile = (
+            await db.execute(select(UserProfile).where(UserProfile.user_id == current_user.id))
+        ).scalar_one_or_none()
+        if profile is None:
+            profile = UserProfile(user_id=current_user.id)
+            db.add(profile)
+        profile.full_name = payload.full_name.strip() or None
+
+    detail = await build_captain_detail(captain, db)
+    await db.commit()
+    await ws_manager.broadcast_to_admins(
+        {"type": "admin_captain_update", "captain_id": str(captain.id)}
+    )
+    return detail
+
+
+@router.post("/me/vehicle", response_model=VehicleResponse)
+async def upsert_my_vehicle(
+    payload: VehicleUpsertRequest,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Create or update the captain's active motorcycle."""
+    captain = await _get_captain(current_user, db)
+    reg_clean = payload.registration_number.strip().upper()
+
+    existing_reg = (
+        await db.execute(select(Vehicle).where(Vehicle.registration_number == reg_clean))
+    ).scalar_one_or_none()
+    if existing_reg and existing_reg.captain_id != captain.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Vehicle registration number is already registered with another captain",
+        )
+
+    prior_vehicles = (
+        await db.execute(select(Vehicle).where(Vehicle.captain_id == captain.id))
+    ).scalars().all()
+    for v in prior_vehicles:
+        v.is_active = False
+
+    if existing_reg:
+        existing_reg.make = payload.make.strip()
+        existing_reg.model = payload.model.strip()
+        existing_reg.color = payload.color.strip()
+        existing_reg.year = payload.year
+        existing_reg.vehicle_type = payload.vehicle_type
+        existing_reg.is_active = True
+        await db.flush()
+        await db.refresh(existing_reg)
+        await db.commit()
+        await ws_manager.broadcast_to_admins(
+            {"type": "admin_captain_update", "captain_id": str(captain.id)}
+        )
+        return existing_reg
+
+    vehicle = Vehicle(
+        captain_id=captain.id,
+        registration_number=reg_clean,
+        make=payload.make.strip(),
+        model=payload.model.strip(),
+        color=payload.color.strip(),
+        year=payload.year,
+        vehicle_type=payload.vehicle_type,
+        is_active=True,
+    )
+    db.add(vehicle)
+    await db.flush()
+    await db.refresh(vehicle)
+    await db.commit()
+    await ws_manager.broadcast_to_admins(
+        {"type": "admin_captain_update", "captain_id": str(captain.id)}
+    )
+    return vehicle
+
+
+@router.get("/me/documents", response_model=List[CaptainDocumentResponse])
+async def list_my_documents(
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """List uploaded KYC and vehicle documents for the authenticated captain."""
+    captain = await _get_captain(current_user, db)
+    docs = (
+        await db.execute(
+            select(CaptainDocument)
+            .where(CaptainDocument.captain_id == captain.id)
+            .order_by(CaptainDocument.created_at.desc())
+        )
+    ).scalars().all()
+    return docs
+
+
+ALLOWED_DOC_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
+ALLOWED_DOC_MIMES = {
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+    "application/pdf",
+}
+EXT_BY_MIME = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "application/pdf": ".pdf",
+}
+
+
+def _matches_allowed_magic_bytes(content: bytes) -> bool:
+    if content.startswith(b"\xff\xd8\xff"):
+        return True
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return True
+    if content.startswith(b"RIFF") and len(content) >= 12 and content[8:12] == b"WEBP":
+        return True
+    if content.startswith(b"%PDF-"):
+        return True
+    return False
+
+
+@router.post("/me/documents", response_model=CaptainDocumentResponse, status_code=status.HTTP_201_CREATED)
+async def upload_document(
+    document_type: DocumentType = Form(...),
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Upload a validated KYC or vehicle document image/PDF for verification."""
+    captain = await _get_captain(current_user, db)
+    content = await file.read()
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file is empty",
+        )
+    max_bytes = settings.MAX_FILE_SIZE_MB * 1024 * 1024
+    if len(content) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds max size of {settings.MAX_FILE_SIZE_MB}MB",
+        )
+
+    raw_name = os.path.basename(file.filename or "document")
+    ext = Path(raw_name).suffix.lower()
+    mime = (file.content_type or "").lower().split(";")[0].strip()
+
+    if ext and ext not in ALLOWED_DOC_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported file format. Please upload JPG, PNG, WEBP, or PDF.",
+        )
+    if mime and mime != "application/octet-stream" and mime not in ALLOWED_DOC_MIMES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported file MIME type. Please upload JPG, PNG, WEBP, or PDF.",
+        )
+    if settings.is_production and not _matches_allowed_magic_bytes(content):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File content does not match a valid JPG, PNG, WEBP, or PDF signature.",
+        )
+
+    safe_ext = ext or EXT_BY_MIME.get(mime, ".bin")
+    upload_dir = (Path(settings.UPLOAD_DIR) / "captains" / str(captain.id)).resolve()
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = f"{uuid4().hex}{safe_ext}"
+    dest_path = upload_dir / safe_name
+    dest_path.write_bytes(content)
+
+    doc = CaptainDocument(
+        captain_id=captain.id,
+        document_type=document_type,
+        file_url=str(dest_path),
+        file_name=raw_name,
+        file_size_bytes=len(content),
+        mime_type=mime or "application/octet-stream",
+        status=DocumentStatus.submitted,
+    )
+    db.add(doc)
+    await db.flush()
+    await db.refresh(doc)
+    await db.commit()
+    await ws_manager.broadcast_to_admins(
+        {"type": "admin_captain_update", "captain_id": str(captain.id)}
+    )
+    return doc
+
+
+async def _set_captain_availability(
+    payload: AvailabilityUpdate, current_user: User, db: AsyncSession
+) -> CaptainDetailResponse:
+    captain = await _get_captain(current_user, db)
+
+    if payload.is_online:
+        cap_status = captain.status.value if hasattr(captain.status, "value") else str(captain.status)
+        if cap_status != CaptainStatus.approved.value:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Cannot go online while account status is '{cap_status}'",
+            )
+        if captain.city_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please select an operating city in your profile before going online",
+            )
+        city = (
+            await db.execute(
+                select(City).where(City.id == captain.city_id, City.deleted_at.is_(None))
+            )
+        ).scalar_one_or_none()
+        if not city or not (city.is_active and city.is_operationally_authorized):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Your assigned city is not active or operationally authorized",
+            )
+
+        active_ride = await get_captain_active_ride(captain, db)
+        captain.is_online = True
+        captain.is_available = active_ride is None
+    else:
+        captain.is_online = False
+        captain.is_available = False
+
+    if payload.latitude is not None and payload.longitude is not None:
+        captain.current_latitude = payload.latitude
+        captain.current_longitude = payload.longitude
+        captain.location_updated_at = datetime.now(timezone.utc)
+
+    await db.flush()
+    await db.refresh(captain)
+    detail = await build_captain_detail(captain, db)
+    await db.commit()
+    await ws_manager.broadcast_to_admins(
+        {"type": "admin_captain_update", "captain_id": str(captain.id)}
+    )
+    return detail
+
+
+@router.put("/me/availability", response_model=CaptainDetailResponse)
+async def toggle_availability_put(
+    payload: AvailabilityUpdate,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Toggle captain online/offline status (PUT)."""
+    return await _set_captain_availability(payload, current_user, db)
+
+
+@router.patch("/me/availability", response_model=CaptainDetailResponse)
+async def toggle_availability_patch(
+    payload: AvailabilityUpdate,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Toggle captain online/offline status (PATCH)."""
+    return await _set_captain_availability(payload, current_user, db)
+
+
+@router.post("/me/location")
+@router.post("/location")
+async def update_my_location(
+    payload: CaptainLocationUpdateRequest,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Store live GPS update (Redis current store + throttled LocationUpdate DB history) and broadcast to ride passenger."""
+    captain = await _get_captain(current_user, db)
+    return await CaptainTrackingService.record_captain_location(
+        db=db,
+        redis=redis,
+        captain=captain,
+        latitude=payload.latitude,
+        longitude=payload.longitude,
+        accuracy_meters=payload.accuracy_meters,
+        speed_kmh=payload.speed_kmh,
+        bearing=payload.bearing,
+        ride_id=payload.ride_id,
+    )
+
+
+@router.get("/nearby")
+async def list_nearby_available_captains(
+    lat: float = Query(..., ge=-90, le=90),
+    lng: Optional[float] = Query(None, ge=-180, le=180),
+    lon: Optional[float] = Query(None, ge=-180, le=180),
+    radius_km: float = Query(5.0, gt=0.2, le=25.0),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Return anonymized coordinates of online available captains near pickup without exposing PII."""
+    lon_val = lng if lng is not None else lon
+    if lon_val is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="lng or lon query parameter is required",
+        )
+    captains = await CaptainTrackingService.get_nearby_available_captains(
+        lat=lat,
+        lng=lon_val,
+        radius_km=radius_km,
+        db=db,
+        redis=redis,
+    )
+    return {"captains": captains, "count": len(captains)}
+
+
+@router.get("/me/offers", response_model=List[CaptainOfferResponse])
+async def list_ride_offers(
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """List open non-expired searching ride offers in the captain's city."""
+    captain = await _get_captain(current_user, db)
+    return await get_open_offers_for_captain(captain, db)
+
+
+@router.get("/me/rides/active", response_model=Optional[CaptainActiveRideResponse])
+async def get_my_active_ride(
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return captain's current active ride or null."""
+    captain = await _get_captain(current_user, db)
+    return await get_captain_active_ride(captain, db)
+
+
+@router.post("/me/rides/{request_id}/accept", response_model=CaptainActiveRideResponse)
+async def accept_offer(
+    request_id: UUID,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Atomically accept a searching ride request via Redis SETNX lock."""
+    captain = await _get_captain(current_user, db)
+    return await accept_ride_offer(captain, request_id, db, redis, current_user.id)
+
+
+@router.post("/me/rides/{request_id}/decline")
+async def decline_offer(
+    request_id: UUID,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Decline a searching ride request so it leaves this captain's offer queue."""
+    captain = await _get_captain(current_user, db)
+    return await decline_ride_offer(captain, request_id, db)
+
+
+@router.post("/me/rides/{ride_or_request_id}/arriving", response_model=CaptainActiveRideResponse)
+async def mark_arriving(
+    ride_or_request_id: UUID,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Transition assigned ride to CAPTAIN_ARRIVING."""
+    captain = await _get_captain(current_user, db)
+    return await mark_captain_arriving(captain, ride_or_request_id, db, current_user.id, redis=redis)
+
+
+@router.post("/me/rides/{ride_or_request_id}/arrived", response_model=CaptainActiveRideResponse)
+async def mark_arrived(
+    ride_or_request_id: UUID,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Mark captain arrived at pickup (CAPTAIN_ARRIVED)."""
+    captain = await _get_captain(current_user, db)
+    return await mark_captain_arrived(captain, ride_or_request_id, db, current_user.id, redis=redis)
+
+
+@router.post("/me/rides/{ride_or_request_id}/start", response_model=CaptainActiveRideResponse)
+@router.post("/me/rides/{ride_or_request_id}/verify-otp", response_model=CaptainActiveRideResponse)
+async def start_ride_with_otp(
+    ride_or_request_id: UUID,
+    payload: StartRideOTPRequest,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Verify passenger's 4-digit start-ride PIN and transition ride to IN_PROGRESS."""
+    captain = await _get_captain(current_user, db)
+    return await verify_and_start_ride(
+        captain, ride_or_request_id, payload.otp, db, redis, current_user.id
+    )
+
+
+@router.post("/me/rides/{ride_or_request_id}/complete", response_model=CaptainActiveRideResponse)
+async def complete_active_ride(
+    ride_or_request_id: UUID,
+    payload: Optional[CompleteRideRequest] = Body(default=None),
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Complete an IN_PROGRESS ride, settle fare/commission/ledger, and free captain."""
+    captain = await _get_captain(current_user, db)
+    actual_km = payload.actual_distance_km if payload else None
+    return await complete_ride(captain, ride_or_request_id, actual_km, db, current_user.id)
+
+
+@router.post("/me/rides/{ride_or_request_id}/cancel")
+async def cancel_active_ride(
+    ride_or_request_id: UUID,
+    payload: Optional[CaptainCancelRideRequest] = Body(default=None),
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Cancel an assigned ride before IN_PROGRESS as the captain."""
+    captain = await _get_captain(current_user, db)
+    reason = payload.reason if payload else None
+    return await cancel_ride_by_captain(captain, ride_or_request_id, reason, db, redis, current_user.id)
+
+
+@router.get("/me/rides")
+async def get_my_rides(
+    page: int = Query(1, ge=1),
+    size: int = Query(10, ge=1, le=100),
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Get paginated captain ride history with fare and commission earnings."""
+    captain = await _get_captain(current_user, db)
+    return await get_captain_rides_paginated(captain, page, size, db)
+
+
+@router.get("/me/earnings")
+async def get_my_earnings(
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return captain earnings breakdown (today, week, month, total, recent collections)."""
+    captain = await _get_captain(current_user, db)
+    return await get_captain_earnings_summary(captain, db)

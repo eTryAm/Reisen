@@ -1,0 +1,42 @@
+from app.models.user import User, UserProfile, Role, Permission, UserRole, RolePermission
+from app.models.city import City, ServiceZone, CitySettings, ComplianceRecord
+from app.models.captain import Captain, CaptainDocument, Vehicle, VehicleDocument
+from app.models.passenger import (
+    Passenger,
+    EmergencyContact,
+    PassengerSavedLocation,
+    PassengerRecentSearch,
+    PassengerSOSAlert,
+)
+from app.models.ride import (
+    RideRequest, Ride, RideAssignment, RideStatusHistory,
+    LocationUpdate, RideOTP
+)
+from app.models.fare import FareConfiguration, FareBreakdown
+from app.models.financial import (
+    CommissionConfiguration, FinancialLedger,
+    CashCollection, Settlement, Payment
+)
+from app.models.rating import Rating, Review
+from app.models.promotion import Promotion, PromotionUsage
+from app.models.support import SupportTicket, TicketMessage
+from app.models.notification import Notification, NotificationTemplate
+from app.models.audit import AuditLog, AdminActivityLog
+
+__all__ = [
+    "User", "UserProfile", "Role", "Permission", "UserRole", "RolePermission",
+    "City", "ServiceZone", "CitySettings", "ComplianceRecord",
+    "Captain", "CaptainDocument", "Vehicle", "VehicleDocument",
+    "Passenger", "EmergencyContact",
+    "PassengerSavedLocation", "PassengerRecentSearch", "PassengerSOSAlert",
+    "RideRequest", "Ride", "RideAssignment", "RideStatusHistory",
+    "LocationUpdate", "RideOTP",
+    "FareConfiguration", "FareBreakdown",
+    "CommissionConfiguration", "FinancialLedger",
+    "CashCollection", "Settlement", "Payment",
+    "Rating", "Review",
+    "Promotion", "PromotionUsage",
+    "SupportTicket", "TicketMessage",
+    "Notification", "NotificationTemplate",
+    "AuditLog", "AdminActivityLog",
+]

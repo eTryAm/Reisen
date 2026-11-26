@@ -1,0 +1,61 @@
+# Render Blueprint for Reisen FastAPI + WebSocket Backend
+# Connects to Supabase PostgreSQL+PostGIS and external/Render Redis.
+# Deploy via Render Dashboard -> New -> Blueprint (after pushing repo to GitHub).
+# Set all `sync: false` secrets in Render Dashboard Environment Settings.
+
+services:
+  - type: web
+    name: reisen-api
+    runtime: docker
+    dockerfilePath: ./docker/Dockerfile.backend
+    dockerContext: ./backend
+    healthCheckPath: /health/ready
+    dockerCommand: sh -c "alembic upgrade head && python -m scripts.bootstrap_prod && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${UVICORN_WORKERS:-1} --proxy-headers --forwarded-allow-ips '*'"
+    # Optional paid Render plan persistent disk for /app/uploads (or migrate KYC files to Supabase Storage):
+    # disk:
+    #   name: reisen-uploads
+    #   mountPath: /app/uploads
+    #   sizeGB: 5
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: UVICORN_WORKERS
+        value: "1"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: SECRET_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false # e.g. https://<your-project>.vercel.app,https://reisen.youthempowerment.in
+      - key: DATABASE_URL
+        sync: false # postgresql+asyncpg://postgres.<ref>:<pass>@aws-0-ap-northeast-1.pooler.supabase.com:5432/postgres?ssl=require
+      - key: SYNC_DATABASE_URL
+        sync: false # postgresql://postgres.<ref>:<pass>@aws-0-ap-northeast-1.pooler.supabase.com:5432/postgres?sslmode=require
+      - key: REDIS_URL
+        sync: false # rediss://default:<pass>@<host>:<port> (Upstash or Render Key Value)
+      - key: MAPS_PROVIDER
+        value: auto
+      - key: GEOAPIFY_API_KEY
+        sync: false
+      - key: OPENROUTESERVICE_API_KEY
+        sync: false
+      - key: OPENROUTESERVICE_BASE_URL
+        value: https://api.heigit.org/openrouteservice/v2
+      - key: OPENROUTESERVICE_PROFILE
+        value: driving-car
+      - key: MAP_TILE_URL
+        sync: false
+      - key: MAP_TILE_ATTRIBUTION
+        value: "Powered by Geoapify | &copy; OpenStreetMap contributors"
+      - key: OTP_PROVIDER
+        value: disabled
+      - key: BOOTSTRAP_ADMIN_EMAIL
+        value: admin@youthempowerment.in
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+      - key: BOOTSTRAP_ADMIN_TOTP_SECRET
+        sync: false

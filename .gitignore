@@ -1,0 +1,32 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+!.env.local.example
+!.env.production.example
+!**/.env.example
+!**/.env.local.example
+!**/.env.production.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+tsconfig.tsbuildinfo
+
+# Uploads, logs & TLS certificates
+backend/uploads/
+docker/nginx/certs/
+*.pem
+*.key
+*.log
