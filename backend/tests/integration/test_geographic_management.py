@@ -482,3 +482,72 @@ async def test_city_pricing_versioning_and_maps_endpoints(client, test_db: Async
     )
     assert dirs.status_code == 200
     assert dirs.json()["distance_km"] > 0
+
+
+@pytest.mark.asyncio
+async def test_quick_launch_city_presets_and_metro_wide_coverage(client, test_db: AsyncSession):
+    _, super_headers = await _create_admin(test_db, "super5@reisen.in", "9100000006", "Super Admin")
+
+    # 1. Quick launch Lucknow (uses known Indian coordinates fallback without external network)
+    ql_res = await client.post(
+        "/api/v1/cities/quick-launch",
+        json={"name": "Lucknow", "state": "Uttar Pradesh", "radius_km": 30},
+        headers=super_headers,
+    )
+    assert ql_res.status_code == 201, ql_res.text
+    ql_city = ql_res.json()
+    assert ql_city["is_active"] is True
+    assert ql_city["is_operationally_authorized"] is True
+    assert ql_city["zones_count"] >= 1
+    assert ql_city["compliance_summary"]["ready_for_authorization"] is True
+
+    # Two widely separated points inside Lucknow (~10km apart) are serviceable 24/7
+    trip_lko = (
+        await client.post(
+            "/api/v1/zones/validate-trip",
+            json={
+                "pickup_latitude": 26.8506,
+                "pickup_longitude": 80.9499,
+                "dropoff_latitude": 26.8680,
+                "dropoff_longitude": 81.0200,
+            },
+        )
+    ).json()
+    assert trip_lko["is_valid"] is True
+    assert trip_lko["city_name"] == "Lucknow"
+
+    # 2. Launch non-Bengaluru India presets
+    presets_res = await client.post("/api/v1/cities/launch-presets", headers=super_headers)
+    assert presets_res.status_code == 200, presets_res.text
+    public_cities = (await client.get("/api/v1/cities")).json()
+    slugs = {c["slug"] for c in public_cities}
+    assert {"delhi", "mumbai", "hyderabad", "pune", "jaipur", "lucknow"}.issubset(slugs)
+    assert "bengaluru" not in slugs
+    assert "bangalore" not in slugs
+
+    # 3. Manual city + quick-approve compliance + auto metro zone
+    manual = (
+        await client.post(
+            "/api/v1/cities",
+            json={"name": "Kanpur", "state": "Uttar Pradesh", "slug": "kanpur"},
+            headers=super_headers,
+        )
+    ).json()
+    cid = manual["id"]
+    assert manual["is_active"] is False
+
+    qa_res = await client.post(
+        f"/api/v1/cities/{cid}/quick-approve-compliance",
+        headers=super_headers,
+    )
+    assert qa_res.status_code == 200, qa_res.text
+    assert qa_res.json()["is_active"] is True
+    assert qa_res.json()["is_operationally_authorized"] is True
+
+    az_res = await client.post(
+        f"/api/v1/cities/{cid}/auto-metro-zone",
+        json={"radius_km": 25},
+        headers=super_headers,
+    )
+    assert az_res.status_code == 200, az_res.text
+    assert az_res.json()["zones_count"] >= 1

@@ -21,18 +21,39 @@ import {
   extractApiErrorMessage,
   useAdminCities,
   useCreateCity,
+  useLaunchPresetCities,
+  useQuickLaunchCity,
 } from "@/hooks/useAdmin";
 import { useAdminScopeStore } from "@/store/adminScopeStore";
 import { cn } from "@/lib/utils";
 
+const QUICK_INDIA_CITIES = [
+  { name: "Delhi NCR", state: "Delhi", radius: 45 },
+  { name: "Mumbai", state: "Maharashtra", radius: 40 },
+  { name: "Hyderabad", state: "Telangana", radius: 35 },
+  { name: "Pune", state: "Maharashtra", radius: 30 },
+  { name: "Jaipur", state: "Rajasthan", radius: 30 },
+  { name: "Lucknow", state: "Uttar Pradesh", radius: 30 },
+  { name: "Kanpur", state: "Uttar Pradesh", radius: 25 },
+  { name: "Indore", state: "Madhya Pradesh", radius: 25 },
+];
+
 export default function AdminCitiesPage() {
   const { data: cities, isLoading, isError, error, refetch } = useAdminCities();
   const createCity = useCreateCity();
+  const quickLaunch = useQuickLaunchCity();
+  const launchPresets = useLaunchPresetCities();
   const selectedCityId = useAdminScopeStore((s) => s.selectedCityId);
 
   const [search, setSearch] = React.useState("");
   const [activeCityId, setActiveCityId] = React.useState<string | null>(null);
   const [addOpen, setAddOpen] = React.useState(false);
+  const [quickOpen, setQuickOpen] = React.useState(false);
+
+  // Quick Launch City form state
+  const [quickName, setQuickName] = React.useState("");
+  const [quickState, setQuickState] = React.useState("");
+  const [quickRadius, setQuickRadius] = React.useState("35");
 
   // Add City form state
   const [name, setName] = React.useState("");
@@ -81,6 +102,21 @@ export default function AdminCitiesPage() {
     setActiveCityId(created.id);
   };
 
+  const handleQuickLaunchCity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickName.trim() || !quickState.trim()) return;
+    const launched = await quickLaunch.mutateAsync({
+      name: quickName.trim(),
+      state: quickState.trim(),
+      radius_km: Number(quickRadius) || 35,
+    });
+    setQuickOpen(false);
+    setQuickName("");
+    setQuickState("");
+    setQuickRadius("35");
+    setActiveCityId(launched.id);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -94,12 +130,27 @@ export default function AdminCitiesPage() {
           </p>
         </div>
 
-        <Button
-          onClick={() => setAddOpen(true)}
-          leftIcon={<Plus className="h-4 w-4" />}
-        >
-          Add City
-        </Button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="outline"
+            onClick={() => launchPresets.mutate()}
+            isLoading={launchPresets.isPending}
+          >
+            Launch India Hubs
+          </Button>
+          <Button
+            onClick={() => setQuickOpen(true)}
+            leftIcon={<Plus className="h-4 w-4" />}
+          >
+            Quick Launch City
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => setAddOpen(true)}
+          >
+            Add Manual
+          </Button>
+        </div>
       </div>
 
       {/* Search Bar */}
@@ -379,6 +430,78 @@ export default function AdminCitiesPage() {
             </Button>
             <Button type="submit" isLoading={createCity.isPending}>
               Create City
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* One-Click Quick Launch Modal */}
+      <Modal
+        open={quickOpen}
+        onOpenChange={setQuickOpen}
+        title="Quick Launch Operating City"
+        description="Creates or activates any Indian city with full metro-wide coverage (no manual polygon drawing needed) and default bike fares."
+      >
+        <form onSubmit={handleQuickLaunchCity} className="space-y-4">
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+              Popular Non-Bengaluru Cities
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_INDIA_CITIES.map((preset) => (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() => {
+                    setQuickName(preset.name);
+                    setQuickState(preset.state);
+                    setQuickRadius(String(preset.radius));
+                  }}
+                  className="rounded-full border border-surface-border bg-surface-secondary px-2.5 py-1 text-xs font-medium text-text-primary hover:border-brand-400 hover:bg-brand-50"
+                >
+                  {preset.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label="City Name"
+              placeholder="Lucknow"
+              value={quickName}
+              onChange={(e) => setQuickName(e.target.value)}
+              required
+            />
+            <Input
+              label="State"
+              placeholder="Uttar Pradesh"
+              value={quickState}
+              onChange={(e) => setQuickState(e.target.value)}
+              required
+            />
+          </div>
+
+          <Input
+            label="City-Wide Coverage Radius (km)"
+            type="number"
+            min={5}
+            max={80}
+            value={quickRadius}
+            onChange={(e) => setQuickRadius(e.target.value)}
+            required
+          />
+
+          <div className="flex justify-end gap-3 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setQuickOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" isLoading={quickLaunch.isPending}>
+              Launch City Live
             </Button>
           </div>
         </form>

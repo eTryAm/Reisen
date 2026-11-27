@@ -101,6 +101,109 @@ export function useCreateCity() {
   });
 }
 
+export interface QuickLaunchCityPayload {
+  name: string;
+  state: string;
+  slug?: string;
+  center_latitude?: number | null;
+  center_longitude?: number | null;
+  radius_km?: number;
+  operating_hours_start?: string | null;
+  operating_hours_end?: string | null;
+}
+
+export function useQuickLaunchCity() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: QuickLaunchCityPayload) =>
+      apiClient.post<City>("/cities/quick-launch", payload),
+    onSuccess: (city) => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "zones"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "zones"] });
+      toast.success(
+        `${city.name} launched & live!`,
+        "City, metro-wide zone coverage, and default bike fares are active."
+      );
+    },
+    onError: (err) => {
+      toast.error("Quick launch failed", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useLaunchPresetCities() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () => apiClient.post<City[]>("/cities/launch-presets"),
+    onSuccess: (cities) => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "zones"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "zones"] });
+      toast.success(
+        `${cities.length} operating hubs active`,
+        "Captains and passengers can now select and ride in all launched hubs."
+      );
+    },
+    onError: (err) => {
+      toast.error("Failed to launch preset hubs", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useQuickApproveCompliance() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (cityId: string) =>
+      apiClient.post<City>(`/cities/${cityId}/quick-approve-compliance`),
+    onSuccess: (city) => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({
+        queryKey: ["admin", "city", city.id, "compliance"],
+      });
+      toast.success(`${city.name} authorized & activated`);
+    },
+    onError: (err) => {
+      toast.error("Quick approval failed", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useAutoMetroZone() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      cityId,
+      radiusKm = 35,
+    }: {
+      cityId: string;
+      radiusKm?: number;
+    }) =>
+      apiClient.post<City>(`/cities/${cityId}/auto-metro-zone`, {
+        radius_km: radiusKm,
+      }),
+    onSuccess: (city) => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "zones"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "zones"] });
+      toast.success(
+        `${city.name} metro zone added`,
+        "Rides across the entire metro radius are now serviceable."
+      );
+    },
+    onError: (err) => {
+      toast.error("Failed to create metro zone", extractApiErrorMessage(err));
+    },
+  });
+}
+
 export interface UpdateCityPayload {
   name?: string;
   state?: string;

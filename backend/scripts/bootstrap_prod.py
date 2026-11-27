@@ -24,13 +24,16 @@ from sqlalchemy import func, select
 
 from app.core.database import AsyncSessionLocal
 from app.core.security import hash_password
+from app.models.city import City
 from app.models.user import User, UserProfile, UserRole, UserType
+from app.services.city_catalog import seed_default_launch_cities
 from app.services.rbac_seed import seed_roles_and_permissions
 
 
 async def bootstrap() -> None:
     async with AsyncSessionLocal() as db:
         role_map = await seed_roles_and_permissions(db)
+        admin_for_audit: User | None = None
 
         admin_email = (os.environ.get("BOOTSTRAP_ADMIN_EMAIL") or "").strip().lower()
         admin_password = os.environ.get("BOOTSTRAP_ADMIN_PASSWORD") or ""
@@ -67,13 +70,22 @@ async def bootstrap() -> None:
                         city_id=None,
                     )
                 )
-                await db.commit()
+                admin_for_audit = user
                 print(f"Created initial Super Admin: {admin_email}")
             else:
-                await db.commit()
+                admin_for_audit = existing
                 print(f"RBAC seeded; admin '{admin_email}' already exists.")
-        else:
-            await db.commit()
+
+        seed_cities_flag = (os.environ.get("BOOTSTRAP_DEFAULT_CITIES") or "true").strip().lower()
+        existing_cities = (
+            await db.execute(select(func.count(City.id)).where(City.deleted_at.is_(None)))
+        ).scalar() or 0
+        if seed_cities_flag not in ("false", "0", "no") and existing_cities == 0:
+            launched = await seed_default_launch_cities(db, admin_user=admin_for_audit)
+            print(f"Seeded {len(launched)} default launch cities: {', '.join(c.name for c in launched)}")
+
+        await db.commit()
+        if not (admin_email or admin_password):
             print("RBAC roles and permissions seeded successfully.")
 
 

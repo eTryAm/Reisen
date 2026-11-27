@@ -5,11 +5,14 @@ import Link from "next/link";
 import {
   AlertTriangle,
   Bike,
+  CheckCircle2,
   FileText,
   LogOut,
+  MapPin,
   RefreshCw,
   ShieldCheck,
   Star,
+  Upload,
   User,
 } from "lucide-react";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
@@ -27,10 +30,14 @@ import { extractApiErrorMessage } from "@/hooks/useGeography";
 import { useLogout } from "@/hooks/useAuth";
 import { useActiveCities } from "@/hooks/usePassenger";
 import {
+  useCaptainDocuments,
   useCaptainProfile,
   useUpdateCaptainProfile,
+  useUploadCaptainDocument,
   useUpsertCaptainVehicle,
 } from "@/hooks/useCaptain";
+import { toast } from "@/components/ui/Toast";
+import { cn } from "@/lib/utils";
 import { CaptainStatus } from "@/types";
 
 const statusBadgeVariant: Record<CaptainStatus, BadgeProps["variant"]> = {
@@ -43,9 +50,11 @@ const statusBadgeVariant: Record<CaptainStatus, BadgeProps["variant"]> = {
 export default function CaptainProfilePage() {
   const logout = useLogout();
   const profileQuery = useCaptainProfile();
+  const docsQuery = useCaptainDocuments();
   const citiesQuery = useActiveCities();
   const updateProfile = useUpdateCaptainProfile();
   const upsertVehicle = useUpsertCaptainVehicle();
+  const uploadDoc = useUploadCaptainDocument();
 
   const [fullName, setFullName] = React.useState("");
   const [email, setEmail] = React.useState("");
@@ -56,6 +65,9 @@ export default function CaptainProfilePage() {
   const [model, setModel] = React.useState("");
   const [color, setColor] = React.useState("");
   const [year, setYear] = React.useState("2023");
+  const [savingAll, setSavingAll] = React.useState(false);
+
+  const licenseInputRef = React.useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
     const p = profileQuery.data;
@@ -74,10 +86,19 @@ export default function CaptainProfilePage() {
     }
   }, [profileQuery.data]);
 
+  const cities = React.useMemo(() => citiesQuery.data ?? [], [citiesQuery.data]);
+
+  // Auto-select if only one active operating city exists and none chosen yet
+  React.useEffect(() => {
+    if (!cityId && cities.length === 1) {
+      setCityId(cities[0].id);
+    }
+  }, [cityId, cities]);
+
   if (profileQuery.isLoading) {
     return (
       <div className="py-16">
-        <LoadingSpinner label="Loading captain profile..." />
+        <LoadingSpinner label="Loading captain onboarding..." />
       </div>
     );
   }
@@ -104,30 +125,83 @@ export default function CaptainProfilePage() {
   }
 
   const profile = profileQuery.data!;
-  const cities = citiesQuery.data ?? [];
+  const docs = docsQuery.data ?? profile.documents ?? [];
+  const drivingLicenseDoc = docs.find(
+    (d) => d.document_type === "driving_license_front"
+  );
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await updateProfile.mutateAsync({
-      full_name: fullName.trim() || null,
-      email: email.trim() || null,
-      city_id: cityId || null,
-    });
-  };
+  const step1Done = Boolean(profile.full_name && profile.city_id);
+  const step2Done = (profile.vehicles?.length ?? 0) > 0;
+  const step3Done = Boolean(
+    drivingLicenseDoc && drivingLicenseDoc.status !== "rejected"
+  );
+  const allStepsSubmitted = step1Done && step2Done && step3Done;
 
-  const handleSaveVehicle = async (e: React.FormEvent) => {
+  const hasBikeInputs =
+    Boolean(regNumber.trim()) ||
+    Boolean(make.trim()) ||
+    Boolean(model.trim()) ||
+    Boolean(color.trim());
+  const bikeInputsComplete =
+    Boolean(regNumber.trim()) &&
+    Boolean(make.trim()) &&
+    Boolean(model.trim()) &&
+    Boolean(color.trim());
+
+  const handleSaveProfileAndVehicle = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!regNumber.trim() || !make.trim() || !model.trim() || !color.trim()) {
+    if (!fullName.trim()) {
+      toast.error("Full name required", "Please enter your full name.");
       return;
     }
-    await upsertVehicle.mutateAsync({
-      registration_number: regNumber.trim().toUpperCase(),
-      make: make.trim(),
-      model: model.trim(),
-      color: color.trim(),
-      year: Number(year) || 2023,
-      vehicle_type: "motorcycle",
-    });
+    if (!cityId) {
+      toast.error("Operating city required", "Please select your operating city.");
+      return;
+    }
+    if (hasBikeInputs && !bikeInputsComplete) {
+      toast.error(
+        "Complete two-wheeler details",
+        "Fill Registration Number, Make, Model, and Color to save your bike."
+      );
+      return;
+    }
+
+    setSavingAll(true);
+    try {
+      await updateProfile.mutateAsync({
+        full_name: fullName.trim(),
+        email: email.trim() || null,
+        city_id: cityId,
+      });
+
+      if (bikeInputsComplete) {
+        await upsertVehicle.mutateAsync({
+          registration_number: regNumber.trim().toUpperCase(),
+          make: make.trim(),
+          model: model.trim(),
+          color: color.trim(),
+          year: Number(year) || 2023,
+          vehicle_type: "motorcycle",
+        });
+      }
+    } finally {
+      setSavingAll(false);
+    }
+  };
+
+  const handleLicenseSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      await uploadDoc.mutateAsync({
+        documentType: "driving_license_front",
+        file,
+      });
+    } finally {
+      e.target.value = "";
+    }
   };
 
   return (
@@ -141,7 +215,7 @@ export default function CaptainProfilePage() {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-bold text-text-primary">
-                  {profile.full_name || "Captain Onboarding"}
+                  {profile.full_name || "Become a Reisen Captain"}
                 </h1>
                 <Badge variant={statusBadgeVariant[profile.status]}>
                   <ShieldCheck className="h-3 w-3" />
@@ -173,16 +247,79 @@ export default function CaptainProfilePage() {
         </CardContent>
       </Card>
 
-      {/* Personal & Operating City Form */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Personal Details &amp; Operating City</CardTitle>
-          <CardDescription>
-            Select an authorized city to receive ride offers in that area.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSaveProfile} className="space-y-4">
+      {/* 3-Step Onboarding Progress Header */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        {[
+          { label: "1. Profile & City", done: step1Done },
+          { label: "2. Two-Wheeler", done: step2Done },
+          { label: "3. Driving Licence", done: step3Done },
+        ].map((step) => (
+          <div
+            key={step.label}
+            className={cn(
+              "flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-medium",
+              step.done
+                ? "border-green-200 bg-green-50/70 text-green-900"
+                : "border-surface-border bg-white text-text-primary"
+            )}
+          >
+            <span>{step.label}</span>
+            {step.done ? (
+              <CheckCircle2 className="h-4 w-4 text-status-success" />
+            ) : (
+              <span className="text-xs font-semibold text-amber-600">
+                Required
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Submitted Banner */}
+      {allStepsSubmitted && profile.status !== "approved" && (
+        <Card className="border-green-300 bg-green-50/60">
+          <CardContent className="flex flex-wrap items-center justify-between gap-4 p-5">
+            <div className="space-y-1">
+              <p className="flex items-center gap-2 text-sm font-bold text-green-950">
+                <CheckCircle2 className="h-4 w-4 text-status-success" />
+                Application Submitted — Waiting for Admin Approval
+              </p>
+              <p className="text-xs text-green-900">
+                Your operating city, bike details, and Driving Licence are on
+                file. You will receive a live alert on the Captain Dashboard as
+                soon as an Admin approves your account.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  profileQuery.refetch();
+                  docsQuery.refetch();
+                }}
+                leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+              >
+                Check Status
+              </Button>
+              <Link href="/captain">
+                <Button size="sm">Open Dashboard</Button>
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Steps 1 & 2 Unified Form */}
+      <form onSubmit={handleSaveProfileAndVehicle} className="space-y-6">
+        <Card id="step-profile">
+          <CardHeader>
+            <CardTitle>Step 1: Personal Details &amp; Operating City</CardTitle>
+            <CardDescription>
+              Choose the city where you will accept two-wheeler rides.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <Input
                 label="Full Name"
@@ -192,7 +329,7 @@ export default function CaptainProfilePage() {
                 required
               />
               <Input
-                label="Email Address"
+                label="Email Address (Optional)"
                 type="email"
                 placeholder="captain@reisen.in"
                 value={email}
@@ -200,52 +337,113 @@ export default function CaptainProfilePage() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <label className="block text-sm font-medium text-text-primary">
-                Operating City
-              </label>
-              <select
-                value={cityId}
-                onChange={(e) => setCityId(e.target.value)}
-                required
-                className="h-10 w-full rounded-lg border border-surface-border bg-surface-primary px-3 text-sm focus-ring"
-              >
-                <option value="">Select active city...</option>
-                {cities.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.state})
-                  </option>
-                ))}
-              </select>
-            </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="block text-sm font-medium text-text-primary">
+                  Operating City
+                </label>
+                {citiesQuery.isLoading ? (
+                  <span className="text-xs text-text-muted">Loading cities...</span>
+                ) : (
+                  <span className="text-xs text-text-muted">
+                    {cities.length} active {cities.length === 1 ? "city" : "cities"}
+                  </span>
+                )}
+              </div>
 
-            <div className="flex justify-end">
-              <Button type="submit" isLoading={updateProfile.isPending}>
-                Save Profile &amp; City
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+              {citiesQuery.isError ? (
+                <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900">
+                  <span>Failed to load active cities.</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => citiesQuery.refetch()}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : cities.length === 0 && !citiesQuery.isLoading ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                  <span>
+                    No operating cities are active yet. Ask your Admin to quick-launch
+                    your city in Admin Console -&gt; Cities.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => citiesQuery.refetch()}
+                    leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                  >
+                    Refresh
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  {cities.length <= 8 && (
+                    <div className="flex flex-wrap gap-2">
+                      {cities.map((c) => {
+                        const active = c.id === cityId;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => setCityId(c.id)}
+                            className={cn(
+                              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors",
+                              active
+                                ? "border-brand-500 bg-brand-500 text-white shadow-sm"
+                                : "border-surface-border bg-surface-secondary text-text-primary hover:border-brand-300"
+                            )}
+                          >
+                            <MapPin className="h-3 w-3" />
+                            {c.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
-      {/* Registered Two-Wheeler Form */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Bike className="h-5 w-5 text-brand-500" />
-            Registered Two-Wheeler
-          </CardTitle>
-          <CardDescription>
-            Provide your bike or scooter details displayed to passengers after
-            ride acceptance.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSaveVehicle} className="space-y-4">
+                  <select
+                    value={cityId}
+                    onChange={(e) => setCityId(e.target.value)}
+                    required
+                    aria-label="Operating City"
+                    className="h-10 w-full rounded-lg border border-surface-border bg-surface-primary px-3 text-sm focus-ring"
+                  >
+                    <option value="">
+                      {citiesQuery.isLoading
+                        ? "Loading active cities..."
+                        : "Select operating city..."}
+                    </option>
+                    {cities.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.state})
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card id="step-vehicle">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Bike className="h-5 w-5 text-brand-500" />
+              Step 2: Two-Wheeler Details
+            </CardTitle>
+            <CardDescription>
+              Bike or scooter details shown to passengers when you accept a ride.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <Input
                 label="Registration Number"
-                placeholder="KA-03-MN-4829"
+                placeholder="DL-05-AB-4829"
                 value={regNumber}
                 onChange={(e) => setRegNumber(e.target.value.toUpperCase())}
                 required
@@ -282,37 +480,97 @@ export default function CaptainProfilePage() {
               />
             </div>
 
-            <div className="flex justify-end">
-              <Button type="submit" isLoading={upsertVehicle.isPending}>
-                Save Vehicle Details
+            <div className="flex justify-end pt-1">
+              <Button
+                type="submit"
+                size="lg"
+                isLoading={
+                  savingAll || updateProfile.isPending || upsertVehicle.isPending
+                }
+              >
+                Save Profile, City &amp; Bike
               </Button>
             </div>
-          </form>
-        </CardContent>
-      </Card>
-
-      {profile.status !== "approved" && (
-        <Card className="border-brand-200 bg-brand-50/40">
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
-            <div>
-              <p className="font-semibold text-text-primary">
-                Next Step: Minimal KYC Verification (1 Document)
-              </p>
-              <p className="text-xs text-text-secondary">
-                Upload your Driving Licence (only 1 document required right now)
-                so an Admin can approve your captain account.
-              </p>
-            </div>
-            <Link
-              href="/captain/documents"
-              className="inline-flex items-center gap-2 rounded-lg bg-brand-500 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-600"
-            >
-              <FileText className="h-3.5 w-3.5" />
-              Open Minimal KYC
-            </Link>
           </CardContent>
         </Card>
-      )}
+      </form>
+
+      {/* Step 3: Minimal KYC inline */}
+      <Card id="step-kyc" className="border-brand-200">
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <FileText className="h-5 w-5 text-brand-500" />
+                Step 3: Driving Licence (Minimal KYC — 1 Document)
+              </CardTitle>
+              <CardDescription>
+                Upload any clear photo or PDF of your two-wheeler Driving Licence
+                right here to finish onboarding.
+              </CardDescription>
+            </div>
+            {drivingLicenseDoc ? (
+              <Badge
+                variant={
+                  drivingLicenseDoc.status === "approved"
+                    ? "success"
+                    : drivingLicenseDoc.status === "rejected"
+                    ? "error"
+                    : "info"
+                }
+              >
+                {drivingLicenseDoc.status.replace("_", " ")}
+              </Badge>
+            ) : (
+              <Badge variant="warning">Required</Badge>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <input
+            ref={licenseInputRef}
+            type="file"
+            accept="image/*,application/pdf"
+            className="hidden"
+            onChange={handleLicenseSelected}
+          />
+
+          {drivingLicenseDoc?.file_name && (
+            <p className="text-xs text-text-secondary">
+              Uploaded file: <strong>{drivingLicenseDoc.file_name}</strong>
+            </p>
+          )}
+
+          {drivingLicenseDoc?.status === "rejected" &&
+            drivingLicenseDoc.rejection_reason && (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                <strong>Rejection Reason:</strong>{" "}
+                {drivingLicenseDoc.rejection_reason}
+              </div>
+            )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Button
+              type="button"
+              variant={drivingLicenseDoc ? "outline" : "primary"}
+              isLoading={uploadDoc.isPending}
+              onClick={() => licenseInputRef.current?.click()}
+              leftIcon={<Upload className="h-4 w-4" />}
+            >
+              {drivingLicenseDoc
+                ? "Replace Driving Licence"
+                : "Upload Driving Licence"}
+            </Button>
+
+            <Link
+              href="/captain/documents"
+              className="text-xs font-semibold text-brand-600 hover:underline"
+            >
+              Manage optional RC, Insurance &amp; Aadhaar docs →
+            </Link>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

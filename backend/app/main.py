@@ -10,12 +10,13 @@ Configures:
 
 import asyncio
 from contextlib import asynccontextmanager
+import os
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import redis.asyncio as aioredis
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.base import BaseHTTPMiddleware
 import structlog
@@ -24,7 +25,9 @@ from app.api.v1.router import api_router
 from app.core.config import get_settings, validate_production_settings
 from app.core.database import AsyncSessionLocal, get_db
 from app.core.redis import get_redis, redis_pool
+from app.models.city import City
 from app.models.passenger import Passenger
+from app.services.city_catalog import seed_default_launch_cities
 from app.services.maps_service import get_maps_health_summary, get_maps_provider
 from app.services.otp_service import NotificationOTPService
 from app.services.ride_engine_service import get_online_captain_user_ids_in_city
@@ -139,6 +142,48 @@ async def _ride_expiry_watchdog_loop() -> None:
             logger.warning("Ride expiry sweep iteration failed", error=str(exc))
 
 
+async def _ensure_default_launch_cities_if_empty() -> None:
+    """Seed non-Bengaluru India hubs once on boot if the environment has zero cities."""
+    if os.getenv("BOOTSTRAP_DEFAULT_CITIES", "true").strip().lower() == "false":
+        return
+
+    lock_client: aioredis.Redis | None = None
+    lock_acquired = False
+    try:
+        lock_client = aioredis.Redis(connection_pool=redis_pool)
+        lock_acquired = bool(
+            await lock_client.set(
+                "reisen:lock:seed_default_cities",
+                ws_manager.instance_id,
+                nx=True,
+                ex=60,
+            )
+        )
+    except Exception:
+        lock_acquired = True
+    finally:
+        if lock_client is not None:
+            try:
+                await lock_client.aclose()
+            except Exception:
+                pass
+
+    if not lock_acquired:
+        return
+
+    try:
+        async with AsyncSessionLocal() as db:
+            city_count = (
+                await db.execute(select(func.count(City.id)).where(City.deleted_at.is_(None)))
+            ).scalar_one()
+            if city_count == 0:
+                seeded = await seed_default_launch_cities(db)
+                await db.commit()
+                logger.info("Seeded default India launch cities on startup", count=len(seeded))
+    except Exception as exc:
+        logger.warning("Startup default city check skipped", error=str(exc))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application startup and shutdown logic."""
@@ -147,6 +192,7 @@ async def lifespan(app: FastAPI):
     await ws_manager.start_redis_listener()
     watchdog_task: asyncio.Task | None = None
     if settings.ENVIRONMENT != "testing":
+        await _ensure_default_launch_cities_if_empty()
         watchdog_task = asyncio.create_task(_ride_expiry_watchdog_loop())
     yield
     if watchdog_task is not None:

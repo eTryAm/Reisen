@@ -31,6 +31,7 @@ from app.models.financial import CommissionConfiguration
 from app.models.ride import Ride, RideRequest, RideRequestStatus
 from app.models.user import Role, User, UserProfile, UserRole, UserType
 from app.schemas.city import (
+    AutoMetroZoneRequest,
     CityAdminAssignmentResponse,
     CityAdminAssignRequest,
     CityAuthorizeRequest,
@@ -39,6 +40,7 @@ from app.schemas.city import (
     CityDetailResponse,
     CityFarePolicyUpdate,
     CityPerformanceResponse,
+    CityQuickLaunchRequest,
     CityResponse,
     CitySettingsResponse,
     CitySettingsUpdate,
@@ -50,12 +52,22 @@ from app.schemas.city import (
 )
 from app.schemas.fare import FareConfigResponse
 from app.services.audit_service import record_admin_action, record_audit_log
+from app.services.city_catalog import (
+    KNOWN_INDIAN_CITY_CENTERS,
+    approve_all_compliance_and_authorize,
+    ensure_city_fare_config,
+    ensure_metro_zone_for_city,
+    quick_launch_city,
+    seed_default_launch_cities,
+    slugify_city,
+)
 from app.services.city_service import (
     build_city_detail,
     create_city_with_defaults,
     evaluate_compliance_summary,
     list_admin_cities_for_user,
 )
+from app.services.maps_service import GeocodingService
 
 router = APIRouter()
 
@@ -103,6 +115,74 @@ async def create_city(
     ip = request.client.host if request.client else None
     city = await create_city_with_defaults(payload, current_user, db, ip_address=ip)
     return await build_city_detail(city, db)
+
+
+async def _resolve_city_coordinates(
+    city_name: str,
+    state_name: str,
+    slug: str,
+    lat: Optional[float],
+    lng: Optional[float],
+) -> tuple[float, float]:
+    if lat is not None and lng is not None:
+        return lat, lng
+
+    known = KNOWN_INDIAN_CITY_CENTERS.get(slug) or KNOWN_INDIAN_CITY_CENTERS.get(
+        slugify_city(city_name)
+    )
+    if known is not None:
+        return known
+
+    try:
+        geo = await GeocodingService.geocode(f"{city_name}, {state_name}, India")
+        return float(geo["latitude"]), float(geo["longitude"])
+    except HTTPException as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Could not resolve coordinates for {city_name}, {state_name}. Please supply center latitude and longitude.",
+        ) from exc
+
+
+@router.post("/quick-launch", response_model=CityDetailResponse, status_code=status.HTTP_201_CREATED)
+async def quick_launch_city_endpoint(
+    payload: CityQuickLaunchRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("city.create", global_only=True)),
+    db: AsyncSession = Depends(get_db),
+):
+    """One-click launch: create/update city, verify baseline compliance, authorize, activate, and add metro coverage zone."""
+    slug = slugify_city(payload.slug or payload.name)
+    center_lat, center_lng = await _resolve_city_coordinates(
+        payload.name.strip(),
+        payload.state.strip(),
+        slug,
+        payload.center_latitude,
+        payload.center_longitude,
+    )
+    city = await quick_launch_city(
+        db,
+        name=payload.name,
+        state=payload.state,
+        slug=slug,
+        center_lat=center_lat,
+        center_lng=center_lng,
+        radius_km=payload.radius_km,
+        operating_hours_start=payload.operating_hours_start,
+        operating_hours_end=payload.operating_hours_end,
+        admin_user=current_user,
+        ip_address=request.client.host if request.client else None,
+    )
+    return await build_city_detail(city, db)
+
+
+@router.post("/launch-presets", response_model=List[CityDetailResponse])
+async def launch_default_hubs_endpoint(
+    current_user: User = Depends(require_permission("city.create", global_only=True)),
+    db: AsyncSession = Depends(get_db),
+):
+    """One-click launch all default non-Bengaluru Indian metro hubs (Delhi NCR, Mumbai, Hyderabad, Pune, Jaipur, Lucknow)."""
+    cities = await seed_default_launch_cities(db, admin_user=current_user)
+    return [await build_city_detail(c, db) for c in cities]
 
 
 @router.get("/{city_id}", response_model=CityDetailResponse)
@@ -270,6 +350,57 @@ async def authorize_city(
         city_id=city.id,
         ip_address=request.client.host if request.client else None,
     )
+    await db.flush()
+    return await build_city_detail(city, db)
+
+
+@router.post("/{city_id}/quick-approve-compliance", response_model=CityDetailResponse)
+async def quick_approve_compliance_endpoint(
+    city_id: UUID,
+    request: Request,
+    current_user: User = Depends(require_city_permission("city.authorize")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Approve all required compliance items and authorize + activate an existing city in one click."""
+    city = await _get_city_or_404(city_id, db)
+    await approve_all_compliance_and_authorize(
+        city,
+        current_user.id,
+        db,
+        activate=True,
+        ip_address=request.client.host if request.client else None,
+    )
+    await ensure_city_fare_config(city, db, admin_user_id=current_user.id)
+    await db.flush()
+    return await build_city_detail(city, db)
+
+
+@router.post("/{city_id}/auto-metro-zone", response_model=CityDetailResponse)
+async def auto_create_metro_zone_endpoint(
+    city_id: UUID,
+    payload: Optional[AutoMetroZoneRequest] = Body(default=None),
+    current_user: User = Depends(require_city_permission("city.update")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Auto-create a wide metro coverage zone around the city center so rides work across the entire city."""
+    city = await _get_city_or_404(city_id, db)
+    req = payload or AutoMetroZoneRequest()
+    center_lat, center_lng = await _resolve_city_coordinates(
+        city.name,
+        city.state,
+        city.slug,
+        req.center_latitude,
+        req.center_longitude,
+    )
+    await ensure_metro_zone_for_city(
+        city,
+        center_lat=center_lat,
+        center_lng=center_lng,
+        radius_km=req.radius_km,
+        db=db,
+        zone_name=req.zone_name,
+    )
+    await ensure_city_fare_config(city, db, admin_user_id=current_user.id)
     await db.flush()
     return await build_city_detail(city, db)
 

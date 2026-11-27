@@ -5,25 +5,40 @@ export interface CityCoordinates {
 }
 
 export const CITY_CENTERS: Record<string, CityCoordinates> = {
-  bengaluru: { lat: 12.9716, lng: 77.5946, zoom: 12 },
-  bangalore: { lat: 12.9716, lng: 77.5946, zoom: 12 },
+  delhi: { lat: 28.6139, lng: 77.209, zoom: 11 },
+  newdelhi: { lat: 28.6139, lng: 77.209, zoom: 11 },
+  delhincr: { lat: 28.6139, lng: 77.209, zoom: 11 },
+  noida: { lat: 28.5355, lng: 77.391, zoom: 12 },
+  gurugram: { lat: 28.4595, lng: 77.0266, zoom: 12 },
+  gurgaon: { lat: 28.4595, lng: 77.0266, zoom: 12 },
+  mumbai: { lat: 19.076, lng: 72.8777, zoom: 11 },
   hyderabad: { lat: 17.385, lng: 78.4867, zoom: 12 },
   jaipur: { lat: 26.9124, lng: 75.7873, zoom: 12 },
+  lucknow: { lat: 26.8467, lng: 80.9462, zoom: 12 },
+  kanpur: { lat: 26.4499, lng: 80.3319, zoom: 12 },
+  varanasi: { lat: 25.3176, lng: 82.9739, zoom: 12 },
   pune: { lat: 18.5204, lng: 73.8567, zoom: 12 },
   chennai: { lat: 13.0827, lng: 80.2707, zoom: 12 },
-  delhi: { lat: 28.6139, lng: 77.209, zoom: 12 },
-  mumbai: { lat: 19.076, lng: 72.8777, zoom: 12 },
+  kolkata: { lat: 22.5726, lng: 88.3639, zoom: 12 },
+  ahmedabad: { lat: 23.0225, lng: 72.5714, zoom: 12 },
+  surat: { lat: 21.1702, lng: 72.8311, zoom: 12 },
+  indore: { lat: 22.7196, lng: 75.8577, zoom: 12 },
+  bhopal: { lat: 23.2599, lng: 77.4126, zoom: 12 },
+  patna: { lat: 25.5941, lng: 85.1376, zoom: 12 },
+  chandigarh: { lat: 30.7333, lng: 76.7794, zoom: 12 },
+  bengaluru: { lat: 12.9716, lng: 77.5946, zoom: 12 },
+  bangalore: { lat: 12.9716, lng: 77.5946, zoom: 12 },
 };
 
 const DEFAULT_INDIA_CENTER: CityCoordinates = {
-  lat: 12.9716,
-  lng: 77.5946,
-  zoom: 12,
+  lat: 28.6139,
+  lng: 77.209,
+  zoom: 11,
 };
 
 export function getCityCenter(cityNameOrSlug?: string | null): CityCoordinates {
   if (!cityNameOrSlug) return DEFAULT_INDIA_CENTER;
-  const key = cityNameOrSlug.trim().toLowerCase().replace(/\s+/g, "");
+  const key = cityNameOrSlug.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
   if (CITY_CENTERS[key]) return CITY_CENTERS[key];
 
   for (const [slug, coords] of Object.entries(CITY_CENTERS)) {

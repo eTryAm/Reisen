@@ -148,14 +148,32 @@ export default function AdminCaptainsPage() {
           </p>
         </div>
 
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => captainsQuery.refetch()}
-          leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-        >
-          Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={
+              statusFilter === "pending_verification" ? "primary" : "outline"
+            }
+            onClick={() => {
+              setStatusFilter(
+                statusFilter === "pending_verification"
+                  ? "all"
+                  : "pending_verification"
+              );
+              setPage(0);
+            }}
+          >
+            Pending Review
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => captainsQuery.refetch()}
+            leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+          >
+            Refresh
+          </Button>
+        </div>
       </div>
 
       {/* Filter Bar */}

@@ -65,6 +65,24 @@ class CityAuthorizeRequest(BaseModel):
     activate: bool = False
 
 
+class CityQuickLaunchRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    state: str = Field(..., min_length=2, max_length=120)
+    slug: Optional[str] = None
+    center_latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    center_longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    radius_km: float = Field(default=35.0, ge=5.0, le=80.0)
+    operating_hours_start: Optional[str] = None
+    operating_hours_end: Optional[str] = None
+
+
+class AutoMetroZoneRequest(BaseModel):
+    center_latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    center_longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    radius_km: float = Field(default=35.0, ge=5.0, le=80.0)
+    zone_name: Optional[str] = None
+
+
 class CityResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

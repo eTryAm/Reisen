@@ -4,12 +4,16 @@ import * as React from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowUpDown,
   Bike,
   Briefcase,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Crosshair,
   Home,
   KeyRound,
+  Loader2,
   MapPin,
   Navigation,
   Phone,
@@ -20,6 +24,7 @@ import {
   Star,
   Tag,
   User,
+  X,
   XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -94,17 +99,75 @@ function haversineMeters(
 }
 
 const CITY_DEFAULT_PICKUPS: Record<string, LatLngPoint> = {
-  bengaluru: {
-    lat: 12.9784,
-    lng: 77.6408,
-    label: "Indiranagar 100 Ft Road, Bengaluru, Karnataka",
+  delhi: {
+    lat: 28.6315,
+    lng: 77.2167,
+    label: "Connaught Place, New Delhi, Delhi",
+  },
+  mumbai: {
+    lat: 19.0596,
+    lng: 72.8295,
+    label: "Bandra West, Mumbai, Maharashtra",
   },
   hyderabad: {
     lat: 17.4483,
     lng: 78.3812,
     label: "HITEC City Cyber Towers, Hyderabad, Telangana",
   },
+  pune: {
+    lat: 18.5314,
+    lng: 73.8446,
+    label: "Shivajinagar, Pune, Maharashtra",
+  },
+  jaipur: {
+    lat: 26.9154,
+    lng: 75.8189,
+    label: "MI Road, Jaipur, Rajasthan",
+  },
+  lucknow: {
+    lat: 26.8506,
+    lng: 80.9499,
+    label: "Hazratganj, Lucknow, Uttar Pradesh",
+  },
 };
+
+function getFriendlyCoverageMessage(
+  estimate: RideEstimate,
+  activeCityNames: string
+): { title: string; subtitle: string } {
+  switch (estimate.reason_code) {
+    case "PICKUP_OUTSIDE_SERVICE_ZONE":
+    case "DROPOFF_OUTSIDE_SERVICE_ZONE":
+      return {
+        title: "Location outside active service cities",
+        subtitle: activeCityNames
+          ? `Currently serving ${activeCityNames}. Select an operating city above or place both pins inside the shaded service zone.`
+          : "No operating cities are active yet. Ask an Admin to launch a city first.",
+      };
+    case "CROSS_CITY_NOT_SUPPORTED":
+      return {
+        title: "Inter-city rides aren't supported yet",
+        subtitle: estimate.city_name
+          ? `Please keep both pickup and drop-off inside ${estimate.city_name}.`
+          : estimate.validation_message,
+      };
+    case "LOCATIONS_TOO_CLOSE":
+      return {
+        title: "Pickup and drop-off are too close",
+        subtitle: "Pick a destination at least 50 meters away.",
+      };
+    case "ROUTE_UNAVAILABLE":
+      return {
+        title: "No bike route found",
+        subtitle: estimate.validation_message,
+      };
+    default:
+      return {
+        title: "Route not currently serviceable",
+        subtitle: estimate.validation_message,
+      };
+  }
+}
 
 export default function PassengerRidePage() {
   // Active cities & zones for coverage context
@@ -113,9 +176,11 @@ export default function PassengerRidePage() {
     () => citiesQuery.data ?? [],
     [citiesQuery.data]
   );
-  const [selectedCitySlug, setSelectedCitySlug] = React.useState("bengaluru");
+  const [selectedCitySlug, setSelectedCitySlug] = React.useState("");
   const selectedCity = activeCities.find(
-    (c) => c.slug === selectedCitySlug || c.name.toLowerCase() === selectedCitySlug
+    (c) =>
+      c.slug === selectedCitySlug ||
+      c.name.toLowerCase() === selectedCitySlug.toLowerCase()
   );
   const zonesQuery = useActiveZones(selectedCity?.id);
 
@@ -132,13 +197,9 @@ export default function PassengerRidePage() {
   const geocodeAddress = useGeocodeAddress();
   const reverseGeocode = useReverseGeocode();
 
-  // Booking location state (default inside active Indiranagar zone)
-  const [pickupPoint, setPickupPoint] = React.useState<LatLngPoint | null>(
-    CITY_DEFAULT_PICKUPS.bengaluru
-  );
-  const [pickupText, setPickupText] = React.useState(
-    CITY_DEFAULT_PICKUPS.bengaluru.label || ""
-  );
+  // Booking location state (initialized cleanly via GPS or first active operating city)
+  const [pickupPoint, setPickupPoint] = React.useState<LatLngPoint | null>(null);
+  const [pickupText, setPickupText] = React.useState("");
   const [pickupFocused, setPickupFocused] = React.useState(false);
 
   const [destPoint, setDestPoint] = React.useState<LatLngPoint | null>(null);
@@ -149,11 +210,14 @@ export default function PassengerRidePage() {
     null
   );
   const [detectingGps, setDetectingGps] = React.useState(false);
+  const [showFareDetails, setShowFareDetails] = React.useState(false);
+  const [searchingElapsedSec, setSearchingElapsedSec] = React.useState(0);
   const [userGpsLocation, setUserGpsLocation] = React.useState<{
     lat: number;
     lng: number;
     accuracy?: number;
   } | null>(null);
+  const hasAutoInitPickupRef = React.useRef(false);
 
   const nearbyCaptainsQuery = useNearbyCaptains(
     pickupPoint?.lat,
@@ -318,11 +382,15 @@ export default function PassengerRidePage() {
         if (perm.state !== "granted") return;
         navigator.geolocation.getCurrentPosition(
           (pos) => {
-            setUserGpsLocation({
-              lat: Number(pos.coords.latitude.toFixed(6)),
-              lng: Number(pos.coords.longitude.toFixed(6)),
-              accuracy: pos.coords.accuracy,
-            });
+            const lat = Number(pos.coords.latitude.toFixed(6));
+            const lng = Number(pos.coords.longitude.toFixed(6));
+            setUserGpsLocation({ lat, lng, accuracy: pos.coords.accuracy });
+            if (!hasAutoInitPickupRef.current) {
+              hasAutoInitPickupRef.current = true;
+              const fallbackLabel = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+              setPickupPoint({ lat, lng, label: fallbackLabel });
+              setPickupText(fallbackLabel);
+            }
           },
           () => {},
           { enableHighAccuracy: false, maximumAge: 60000, timeout: 6000 }
@@ -330,6 +398,24 @@ export default function PassengerRidePage() {
       })
       .catch(() => {});
   }, []);
+
+  // Live elapsed timer while searching for a captain
+  React.useEffect(() => {
+    if (
+      !activeRide ||
+      (activeRide.status !== "SEARCHING_CAPTAIN" &&
+        activeRide.status !== "REQUESTED")
+    ) {
+      setSearchingElapsedSec(0);
+      return;
+    }
+    const startMs = Date.parse(activeRide.created_at) || Date.now();
+    const sync = () =>
+      setSearchingElapsedSec(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+    sync();
+    const id = setInterval(sync, 1000);
+    return () => clearInterval(id);
+  }, [activeRide]);
 
   React.useEffect(() => {
     if (activeRide) {
@@ -369,12 +455,45 @@ export default function PassengerRidePage() {
     pickupPoint ? { lat: pickupPoint.lat, lng: pickupPoint.lng } : undefined
   );
 
-  // Default city selection once loaded
+  // Default city & pickup initialization once active cities (or zones) load
   React.useEffect(() => {
-    if (activeCities.length > 0 && !selectedCity) {
+    if (activeCities.length === 0) return;
+    if (!selectedCity) {
       setSelectedCitySlug(activeCities[0].slug);
     }
   }, [activeCities, selectedCity]);
+
+  React.useEffect(() => {
+    if (hasAutoInitPickupRef.current || pickupPoint || activeRide || !selectedCity) {
+      return;
+    }
+    hasAutoInitPickupRef.current = true;
+    const preset =
+      CITY_DEFAULT_PICKUPS[selectedCity.slug.toLowerCase()] ||
+      CITY_DEFAULT_PICKUPS[selectedCity.name.toLowerCase()];
+    if (preset) {
+      setPickupPoint(preset);
+      setPickupText(preset.label || "");
+      return;
+    }
+    const activeZone = (zonesQuery.data ?? []).find(
+      (z) => z.is_active && z.allows_pickup
+    );
+    const ring = activeZone
+      ? extractZoneRing(activeZone.coordinates, activeZone.geojson)
+      : [];
+    const centroid = getPolygonCentroid(ring);
+    if (centroid) {
+      const label = `${selectedCity.name} (${activeZone?.name || "Center"})`;
+      setPickupPoint({ lat: centroid[0], lng: centroid[1], label });
+      setPickupText(label);
+      return;
+    }
+    const center = getCityCenter(selectedCity.slug || selectedCity.name);
+    const label = `${selectedCity.name} City Center`;
+    setPickupPoint({ lat: center.lat, lng: center.lng, label });
+    setPickupText(label);
+  }, [selectedCity, zonesQuery.data, pickupPoint, activeRide]);
 
   // Automatically recalculate road-based fare estimate when pickup, destination, or promo changes
   const { mutateAsync: runEstimate } = fareEstimateMutation;
@@ -575,19 +694,40 @@ export default function PassengerRidePage() {
 
   const handleQuickCityJump = (slug: string) => {
     setSelectedCitySlug(slug);
-    const preset = CITY_DEFAULT_PICKUPS[slug.toLowerCase()];
+    hasAutoInitPickupRef.current = true;
+    const targetCity = activeCities.find(
+      (c) => c.slug === slug || c.name.toLowerCase() === slug.toLowerCase()
+    );
+    const preset =
+      CITY_DEFAULT_PICKUPS[slug.toLowerCase()] ||
+      (targetCity ? CITY_DEFAULT_PICKUPS[targetCity.name.toLowerCase()] : undefined);
     if (preset) {
       setPickupPoint(preset);
       setPickupText(preset.label || "");
     } else {
-      const center = getCityCenter(slug);
-      const label = `${slug.charAt(0).toUpperCase() + slug.slice(1)} City Center`;
+      const center = getCityCenter(targetCity?.slug || targetCity?.name || slug);
+      const cityLabel =
+        targetCity?.name || slug.charAt(0).toUpperCase() + slug.slice(1);
+      const label = `${cityLabel} City Center`;
       setPickupPoint({ lat: center.lat, lng: center.lng, label });
       setPickupText(label);
     }
     setDestPoint(null);
     setDestText("");
     setEstimate(null);
+    setRouteError(null);
+  };
+
+  const handleSwapPickupAndDest = () => {
+    if (!pickupPoint && !destPoint) return;
+    const prevPickup = pickupPoint;
+    const prevPickupText = pickupText;
+    const prevDest = destPoint;
+    const prevDestText = destText;
+    setPickupPoint(prevDest);
+    setPickupText(prevDestText);
+    setDestPoint(prevPickup);
+    setDestText(prevPickupText);
   };
 
   const handleApplyPromo = (e: React.FormEvent) => {
@@ -661,11 +801,16 @@ export default function PassengerRidePage() {
   const customPlaces = savedLocations.filter((l) => l.location_type === "other");
   const recentSearches = recentSearchesQuery.data ?? [];
 
+  const activeCityNames = React.useMemo(
+    () => activeCities.map((c) => c.name).join(", "),
+    [activeCities]
+  );
+
   return (
-    <div className="page-container py-6">
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left Panel: Booking Controls or Active Ride Status */}
-        <div className="space-y-5 lg:col-span-5">
+    <div className="page-container py-4 sm:py-6">
+      <div className="grid gap-5 lg:grid-cols-12">
+        {/* Booking Controls or Active Ride Status (below map on mobile, left on desktop) */}
+        <div className="order-2 space-y-4 lg:order-1 lg:col-span-5">
           {/* Active Ride Status Card */}
           {activeRide ? (
             <Card className="border-2 border-brand-400 shadow-hover animate-slide-up">
@@ -750,6 +895,29 @@ export default function PassengerRidePage() {
                     </div>
                   );
                 })()}
+
+                {/* Live Captain Search Radar Banner */}
+                {(activeRide.status === "SEARCHING_CAPTAIN" ||
+                  activeRide.status === "REQUESTED") && (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50/70 px-4 py-3 text-xs text-brand-950">
+                    <div className="flex items-center gap-2.5">
+                      <Loader2 className="h-4 w-4 animate-spin text-brand-600" />
+                      <div>
+                        <p className="font-semibold">
+                          Finding nearest available captain
+                          {activeRide.city_name ? ` in ${activeRide.city_name}` : ""}...
+                        </p>
+                        <p className="text-[11px] text-brand-800">
+                          Waiting for a nearby two-wheeler captain to accept.
+                        </p>
+                      </div>
+                    </div>
+                    <span className="font-mono text-xs font-bold text-brand-700">
+                      {Math.floor(searchingElapsedSec / 60)}:
+                      {String(searchingElapsedSec % 60).padStart(2, "0")}
+                    </span>
+                  </div>
+                )}
 
                 {/* Start-Ride PIN Box */}
                 {activeRide.start_otp && (
@@ -894,12 +1062,17 @@ export default function PassengerRidePage() {
               <Card>
                 <CardHeader className="pb-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <CardTitle className="text-xl font-bold">
-                      Book a Bike Ride
-                    </CardTitle>
+                    <div>
+                      <CardTitle className="text-xl font-bold">
+                        Book a Bike Ride
+                      </CardTitle>
+                      <p className="mt-0.5 text-xs text-text-secondary">
+                        Pick a city, choose pickup &amp; drop-off, or tap the map.
+                      </p>
+                    </div>
                     {activeCities.length > 0 && (
                       <select
-                        value={selectedCitySlug}
+                        value={selectedCity?.slug || selectedCitySlug}
                         onChange={(e) => handleQuickCityJump(e.target.value)}
                         aria-label="Select active city"
                         className="h-8 rounded-lg border border-surface-border bg-surface-secondary px-2.5 text-xs font-semibold text-text-primary focus-ring"
@@ -912,177 +1085,294 @@ export default function PassengerRidePage() {
                       </select>
                     )}
                   </div>
+
+                  {activeCities.length > 1 && activeCities.length <= 8 && (
+                    <div className="flex flex-wrap gap-1.5 pt-2">
+                      {activeCities.map((c) => {
+                        const isSelected =
+                          selectedCity?.id === c.id || selectedCitySlug === c.slug;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => handleQuickCityJump(c.slug)}
+                            className={cn(
+                              "rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                              isSelected
+                                ? "border-brand-500 bg-brand-500 text-white"
+                                : "border-surface-border bg-surface-secondary text-text-secondary hover:border-brand-300 hover:text-text-primary"
+                            )}
+                          >
+                            {c.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </CardHeader>
 
                 <CardContent className="space-y-4">
-                  {/* Pickup Input + Autocomplete */}
-                  <div className="relative space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-semibold uppercase tracking-wider text-status-success">
-                        Pickup Location
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleDetectCurrentLocation}
-                          disabled={detectingGps}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline disabled:opacity-50"
-                        >
-                          <Crosshair className="h-3 w-3" />
-                          {detectingGps ? "Detecting..." : "Detect Current Location"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectMode(
-                              selectMode === "pickup" ? null : "pickup"
-                            )
-                          }
-                          className={cn(
-                            "rounded px-1.5 py-0.5 text-[11px] font-semibold",
-                            selectMode === "pickup"
-                              ? "bg-brand-500 text-white"
-                              : "bg-surface-tertiary text-text-secondary hover:text-text-primary"
-                          )}
-                        >
-                          {selectMode === "pickup"
-                            ? "Tap Map..."
-                            : "Adjust on Map"}
-                        </button>
-                      </div>
+                  {!citiesQuery.isLoading && activeCities.length === 0 && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                      <p className="font-semibold">
+                        No operating cities are active yet.
+                      </p>
+                      <p className="mt-0.5 text-amber-900">
+                        An administrator needs to Quick Launch a city in the Admin
+                        Portal before rides can be booked.
+                      </p>
                     </div>
+                  )}
 
-                    <Input
-                      placeholder="Search pickup landmark or street..."
-                      value={pickupText}
-                      onFocus={() => setPickupFocused(true)}
-                      onBlur={() => setTimeout(() => setPickupFocused(false), 180)}
-                      onChange={(e) => setPickupText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key !== "Enter") return;
-                        e.preventDefault();
-                        setPickupFocused(false);
-                        void resolveTypedAddress(
-                          pickupText,
-                          pickupAutocomplete.data?.predictions,
-                          handleSelectPickupPrediction,
-                          (pt) => {
-                            setPickupPoint(pt);
-                            setPickupText(pt.label || "");
-                          }
-                        );
-                      }}
-                      leftIcon={
-                        <Navigation className="h-4 w-4 text-status-success" />
-                      }
-                    />
-
-                    {pickupFocused &&
-                      (pickupAutocomplete.data?.predictions?.length ?? 0) > 0 && (
-                        <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-xl border border-surface-border bg-white shadow-hover">
-                          {pickupAutocomplete.data!.predictions.map((pred) => (
-                            <button
-                              key={pred.place_id}
-                              type="button"
-                              onMouseDown={() =>
-                                handleSelectPickupPrediction(pred)
-                              }
-                              className="flex w-full items-start gap-2.5 border-b border-surface-border/60 px-3.5 py-2.5 text-left last:border-0 hover:bg-surface-secondary"
-                            >
-                              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-status-success" />
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-medium text-text-primary">
-                                  {pred.main_text || pred.description}
-                                </p>
-                                {pred.secondary_text && (
-                                  <p className="truncate text-xs text-text-muted">
-                                    {pred.secondary_text}
-                                  </p>
-                                )}
-                              </div>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                  </div>
-
-                  {/* Destination Input + Autocomplete */}
-                  <div className="relative space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-semibold uppercase tracking-wider text-brand-600">
-                        Where to?
-                      </label>
+                  {/* Rapido-style Connected Pickup -> Drop Card */}
+                  <div className="relative rounded-2xl border border-surface-border bg-surface-secondary/50 p-3 pr-11">
+                    {/* Swap Button */}
+                    {(pickupText || destText) && (
                       <button
                         type="button"
-                        onClick={() =>
-                          setSelectMode(
-                            selectMode === "dropoff" ? null : "dropoff"
-                          )
-                        }
-                        className={cn(
-                          "rounded px-1.5 py-0.5 text-[11px] font-semibold",
-                          selectMode === "dropoff"
-                            ? "bg-brand-500 text-white"
-                            : "bg-surface-tertiary text-text-secondary hover:text-text-primary"
-                        )}
+                        onClick={handleSwapPickupAndDest}
+                        title="Swap pickup and destination"
+                        aria-label="Swap pickup and destination"
+                        className="absolute right-2.5 top-1/2 z-10 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-surface-border bg-white text-text-secondary shadow-sm transition-colors hover:border-brand-400 hover:text-brand-600"
                       >
-                        {selectMode === "dropoff"
-                          ? "Tap Map..."
-                          : "Pick on Map"}
+                        <ArrowUpDown className="h-3.5 w-3.5" />
                       </button>
-                    </div>
+                    )}
 
-                    <Input
-                      placeholder="Search destination, metro, tech park..."
-                      value={destText}
-                      onFocus={() => setDestFocused(true)}
-                      onBlur={() => setTimeout(() => setDestFocused(false), 180)}
-                      onChange={(e) => setDestText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key !== "Enter") return;
-                        e.preventDefault();
-                        setDestFocused(false);
-                        void resolveTypedAddress(
-                          destText,
-                          destAutocomplete.data?.predictions,
-                          handleSelectDestPrediction,
-                          (pt) => {
-                            setDestPoint(pt);
-                            setDestText(pt.label || "");
-                          }
-                        );
-                      }}
-                      leftIcon={<Search className="h-4 w-4 text-brand-500" />}
-                      className="h-11 text-sm font-medium shadow-sm"
-                    />
-
-                    {destFocused &&
-                      (destAutocomplete.data?.predictions?.length ?? 0) > 0 && (
-                        <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-xl border border-surface-border bg-white shadow-hover">
-                          {destAutocomplete.data!.predictions.map((pred) => (
+                    <div className="space-y-3">
+                      {/* Pickup Input + Autocomplete */}
+                      <div className="relative space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-status-success">
+                            <span className="h-2 w-2 rounded-full bg-status-success" />
+                            Pickup
+                          </label>
+                          <div className="flex items-center gap-2">
                             <button
-                              key={pred.place_id}
                               type="button"
-                              onMouseDown={() =>
-                                handleSelectDestPrediction(pred)
-                              }
-                              className="flex w-full items-start gap-2.5 border-b border-surface-border/60 px-3.5 py-2.5 text-left last:border-0 hover:bg-surface-secondary"
+                              onClick={handleDetectCurrentLocation}
+                              disabled={detectingGps}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 hover:underline disabled:opacity-50"
                             >
-                              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-medium text-text-primary">
-                                  {pred.main_text || pred.description}
-                                </p>
-                                {pred.secondary_text && (
-                                  <p className="truncate text-xs text-text-muted">
-                                    {pred.secondary_text}
-                                  </p>
-                                )}
-                              </div>
+                              {detectingGps ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Crosshair className="h-3 w-3" />
+                              )}
+                              {detectingGps ? "Locating..." : "Use GPS"}
                             </button>
-                          ))}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectMode(
+                                  selectMode === "pickup" ? null : "pickup"
+                                )
+                              }
+                              className={cn(
+                                "rounded px-1.5 py-0.5 text-[11px] font-semibold",
+                                selectMode === "pickup"
+                                  ? "bg-brand-500 text-white"
+                                  : "bg-white text-text-secondary hover:text-text-primary"
+                              )}
+                            >
+                              {selectMode === "pickup" ? "Tap Map..." : "Pin"}
+                            </button>
+                          </div>
                         </div>
-                      )}
+
+                        <Input
+                          placeholder="Search pickup landmark or area..."
+                          value={pickupText}
+                          onFocus={() => setPickupFocused(true)}
+                          onBlur={() => setTimeout(() => setPickupFocused(false), 200)}
+                          onChange={(e) => setPickupText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key !== "Enter") return;
+                            e.preventDefault();
+                            setPickupFocused(false);
+                            void resolveTypedAddress(
+                              pickupText,
+                              pickupAutocomplete.data?.predictions,
+                              handleSelectPickupPrediction,
+                              (pt) => {
+                                setPickupPoint(pt);
+                                setPickupText(pt.label || "");
+                              }
+                            );
+                          }}
+                          leftIcon={
+                            <Navigation className="h-4 w-4 text-status-success" />
+                          }
+                          rightIcon={
+                            pickupAutocomplete.isFetching ? (
+                              <Loader2 className="h-4 w-4 animate-spin text-text-muted" />
+                            ) : pickupText ? (
+                              <button
+                                type="button"
+                                aria-label="Clear pickup"
+                                onClick={() => {
+                                  setPickupText("");
+                                  setPickupPoint(null);
+                                  setEstimate(null);
+                                  setRouteError(null);
+                                }}
+                                className="rounded p-0.5 text-text-muted hover:text-text-primary"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            ) : undefined
+                          }
+                          className="bg-white"
+                        />
+
+                        {pickupFocused && debouncedPickup.trim().length >= 2 && (
+                          <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-surface-border bg-white shadow-hover">
+                            {pickupAutocomplete.isFetching ? (
+                              <div className="flex items-center gap-2 px-3.5 py-3 text-xs text-text-muted">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                Searching places...
+                              </div>
+                            ) : (pickupAutocomplete.data?.predictions?.length ?? 0) > 0 ? (
+                              pickupAutocomplete.data!.predictions.map((pred) => (
+                                <button
+                                  key={pred.place_id}
+                                  type="button"
+                                  onMouseDown={() =>
+                                    handleSelectPickupPrediction(pred)
+                                  }
+                                  className="flex w-full items-start gap-2.5 border-b border-surface-border/60 px-3.5 py-2.5 text-left last:border-0 hover:bg-surface-secondary"
+                                >
+                                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-status-success" />
+                                  <div className="min-w-0">
+                                    <p className="truncate text-sm font-medium text-text-primary">
+                                      {pred.main_text || pred.description}
+                                    </p>
+                                    {pred.secondary_text && (
+                                      <p className="truncate text-xs text-text-muted">
+                                        {pred.secondary_text}
+                                      </p>
+                                    )}
+                                  </div>
+                                </button>
+                              ))
+                            ) : (
+                              <p className="px-3.5 py-2.5 text-xs text-text-muted">
+                                No matches — press Enter or drag the green pin on the map.
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="border-t border-dashed border-surface-border" />
+
+                      {/* Destination Input + Autocomplete */}
+                      <div className="relative space-y-1">
+                        <div className="flex items-center justify-between">
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-brand-600">
+                            <span className="h-2 w-2 rounded-sm bg-brand-500" />
+                            Where to?
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectMode(
+                                selectMode === "dropoff" ? null : "dropoff"
+                              )
+                            }
+                            className={cn(
+                              "rounded px-1.5 py-0.5 text-[11px] font-semibold",
+                              selectMode === "dropoff"
+                                ? "bg-brand-500 text-white"
+                                : "bg-white text-text-secondary hover:text-text-primary"
+                            )}
+                          >
+                            {selectMode === "dropoff" ? "Tap Map..." : "Pick on Map"}
+                          </button>
+                        </div>
+
+                        <Input
+                          placeholder="Search destination, metro, landmark..."
+                          value={destText}
+                          onFocus={() => setDestFocused(true)}
+                          onBlur={() => setTimeout(() => setDestFocused(false), 200)}
+                          onChange={(e) => setDestText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key !== "Enter") return;
+                            e.preventDefault();
+                            setDestFocused(false);
+                            void resolveTypedAddress(
+                              destText,
+                              destAutocomplete.data?.predictions,
+                              handleSelectDestPrediction,
+                              (pt) => {
+                                setDestPoint(pt);
+                                setDestText(pt.label || "");
+                              }
+                            );
+                          }}
+                          leftIcon={<Search className="h-4 w-4 text-brand-500" />}
+                          rightIcon={
+                            destAutocomplete.isFetching ? (
+                              <Loader2 className="h-4 w-4 animate-spin text-text-muted" />
+                            ) : destText ? (
+                              <button
+                                type="button"
+                                aria-label="Clear destination"
+                                onClick={() => {
+                                  setDestText("");
+                                  setDestPoint(null);
+                                  setEstimate(null);
+                                  setRouteError(null);
+                                }}
+                                className="rounded p-0.5 text-text-muted hover:text-text-primary"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            ) : undefined
+                          }
+                          className="h-11 bg-white text-sm font-medium shadow-sm"
+                        />
+
+                        {destFocused && debouncedDest.trim().length >= 2 && (
+                          <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-surface-border bg-white shadow-hover">
+                            {destAutocomplete.isFetching ? (
+                              <div className="flex items-center gap-2 px-3.5 py-3 text-xs text-text-muted">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                Searching places...
+                              </div>
+                            ) : (destAutocomplete.data?.predictions?.length ?? 0) > 0 ? (
+                              destAutocomplete.data!.predictions.map((pred) => (
+                                <button
+                                  key={pred.place_id}
+                                  type="button"
+                                  onMouseDown={() =>
+                                    handleSelectDestPrediction(pred)
+                                  }
+                                  className="flex w-full items-start gap-2.5 border-b border-surface-border/60 px-3.5 py-2.5 text-left last:border-0 hover:bg-surface-secondary"
+                                >
+                                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
+                                  <div className="min-w-0">
+                                    <p className="truncate text-sm font-medium text-text-primary">
+                                      {pred.main_text || pred.description}
+                                    </p>
+                                    {pred.secondary_text && (
+                                      <p className="truncate text-xs text-text-muted">
+                                        {pred.secondary_text}
+                                      </p>
+                                    )}
+                                  </div>
+                                </button>
+                              ))
+                            ) : (
+                              <p className="px-3.5 py-2.5 text-xs text-text-muted">
+                                No matches — press Enter or tap directly on the map.
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
                   {/* Saved Places Bar */}
@@ -1280,98 +1570,124 @@ export default function PassengerRidePage() {
                         </Button>
                       </div>
                     ) : estimate && !estimate.is_serviceable ? (
-                      <div className="space-y-3">
-                        <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-white p-3.5 text-xs text-amber-950">
-                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                          <div className="space-y-1">
-                            <p className="font-bold">
-                              Route currently unserviceable (
-                              <code className="font-mono">
-                                {estimate.reason_code}
-                              </code>
-                              )
-                            </p>
-                            <p className="text-amber-900">
-                              {estimate.validation_message}
-                            </p>
-                            {estimate.reason_code === "PICKUP_OUTSIDE_SERVICE_ZONE" && (
-                              <div className="pt-1">
-                                {(() => {
-                                  const activeZone = (zonesQuery.data ?? []).find(
-                                    (z) => z.is_active && z.allows_pickup
-                                  );
-                                  const ring = activeZone
-                                    ? extractZoneRing(
-                                        activeZone.coordinates,
-                                        activeZone.geojson
-                                      )
-                                    : [];
-                                  const centroid = getPolygonCentroid(ring);
-                                  if (!activeZone || !centroid) return null;
-                                  return (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        updatePickupFromCoords(
-                                          Number(centroid[0].toFixed(6)),
-                                          Number(centroid[1].toFixed(6))
-                                        )
-                                      }
-                                      className="font-semibold text-brand-700 underline hover:text-brand-800"
-                                    >
-                                      Snap Pickup into {activeZone.name} Zone
-                                    </button>
-                                  );
-                                })()}
+                      (() => {
+                        const msg = getFriendlyCoverageMessage(
+                          estimate,
+                          activeCityNames
+                        );
+                        return (
+                          <div className="space-y-3">
+                            <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-white p-3.5 text-xs text-amber-950">
+                              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                              <div className="space-y-1.5">
+                                <p className="font-bold">{msg.title}</p>
+                                <p className="text-amber-900">{msg.subtitle}</p>
+                                {activeCities.length > 0 &&
+                                  (estimate.reason_code ===
+                                    "PICKUP_OUTSIDE_SERVICE_ZONE" ||
+                                    estimate.reason_code ===
+                                      "DROPOFF_OUTSIDE_SERVICE_ZONE") && (
+                                    <div className="flex flex-wrap gap-2 pt-1">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleQuickCityJump(
+                                            selectedCity?.slug ||
+                                              activeCities[0].slug
+                                          )
+                                        }
+                                        className="font-semibold text-brand-700 underline hover:text-brand-800"
+                                      >
+                                        Start from{" "}
+                                        {selectedCity?.name ||
+                                          activeCities[0].name}
+                                      </button>
+                                    </div>
+                                  )}
                               </div>
+                            </div>
+                            <Button size="lg" className="w-full" disabled>
+                              Select Locations in Active City to Book
+                            </Button>
+                          </div>
+                        );
+                      })()
+                    ) : estimate ? (
+                      <>
+                        {/* Rapido-style Selected Bike Tier Strip */}
+                        <div className="flex items-center justify-between gap-3 rounded-xl border-2 border-brand-500 bg-white p-3.5 shadow-sm">
+                          <div className="flex items-center gap-3">
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-2xl">
+                              🛵
+                            </div>
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <p className="text-sm font-bold text-text-primary">
+                                  Reisen Moto
+                                </p>
+                                {estimate.city_name && (
+                                  <Badge variant="brand">
+                                    {estimate.city_name}
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="text-xs text-text-secondary">
+                                Fastest two-wheeler •{" "}
+                                {formatDistance(estimate.estimated_distance_km)} •{" "}
+                                {formatDuration(estimate.estimated_duration_minutes)}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-xl font-extrabold text-brand-600">
+                              {formatINR(estimate.estimated_fare_paise)}
+                            </p>
+                            {estimate.promo_discount_paise > 0 && (
+                              <p className="text-[11px] font-semibold text-status-success">
+                                Saved {formatINR(estimate.promo_discount_paise)}
+                              </p>
                             )}
                           </div>
                         </div>
-                        <Button size="lg" className="w-full" disabled>
-                          Booking Unavailable Outside Service Area
-                        </Button>
-                      </div>
-                    ) : estimate ? (
-                      <>
-                        {(estimate.city_name || estimate.pickup_zone_name) && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {estimate.city_name && (
-                              <Badge variant="brand">
-                                {estimate.city_name}
-                              </Badge>
-                            )}
-                            {estimate.pickup_zone_name && (
-                              <Badge variant="success">
-                                Pickup: {estimate.pickup_zone_name}
-                              </Badge>
-                            )}
-                            {estimate.destination_zone_name && (
-                              <Badge variant="info">
-                                Drop-off: {estimate.destination_zone_name}
-                              </Badge>
-                            )}
-                          </div>
-                        )}
 
-                        <FareDisplay
-                          baseFarePaise={estimate.base_fare_paise}
-                          distanceFarePaise={estimate.distance_fare_paise}
-                          minimumFareAdjustmentPaise={
-                            estimate.minimum_fare_adjustment_paise
-                          }
-                          discountPaise={estimate.promo_discount_paise}
-                          totalFarePaise={estimate.estimated_fare_paise}
-                          promoCode={estimate.promo_code}
-                          farePolicyName={estimate.fare_configuration_name}
-                          pricingScope={estimate.pricing_scope}
-                          waitingChargePerMinPaise={
-                            estimate.waiting_charge_per_min_paise
-                          }
-                          freeWaitingMinutes={estimate.free_waiting_minutes}
-                          cancellationChargePaise={
-                            estimate.cancellation_charge_paise
-                          }
-                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowFareDetails((prev) => !prev)}
+                          className="flex w-full items-center justify-between rounded-lg bg-white/80 px-3 py-1.5 text-xs font-semibold text-text-secondary hover:text-text-primary"
+                        >
+                          <span>
+                            {showFareDetails
+                              ? "Hide fare breakdown"
+                              : "View transparent fare breakdown"}
+                          </span>
+                          {showFareDetails ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+
+                        {showFareDetails && (
+                          <FareDisplay
+                            baseFarePaise={estimate.base_fare_paise}
+                            distanceFarePaise={estimate.distance_fare_paise}
+                            minimumFareAdjustmentPaise={
+                              estimate.minimum_fare_adjustment_paise
+                            }
+                            discountPaise={estimate.promo_discount_paise}
+                            totalFarePaise={estimate.estimated_fare_paise}
+                            promoCode={estimate.promo_code}
+                            farePolicyName={estimate.fare_configuration_name}
+                            pricingScope={estimate.pricing_scope}
+                            waitingChargePerMinPaise={
+                              estimate.waiting_charge_per_min_paise
+                            }
+                            freeWaitingMinutes={estimate.free_waiting_minutes}
+                            cancellationChargePaise={
+                              estimate.cancellation_charge_paise
+                            }
+                          />
+                        )}
 
                         {/* Promo Code Bar */}
                         <form onSubmit={handleApplyPromo} className="space-y-1.5">
@@ -1381,7 +1697,7 @@ export default function PassengerRidePage() {
                               value={promoInput}
                               onChange={(e) => setPromoInput(e.target.value)}
                               leftIcon={<Tag className="h-3.5 w-3.5" />}
-                              className="h-9 text-xs uppercase"
+                              className="h-9 bg-white text-xs uppercase"
                             />
                             <Button
                               type="submit"
@@ -1405,7 +1721,7 @@ export default function PassengerRidePage() {
                           onClick={handleConfirmRide}
                           isLoading={createRideMutation.isPending}
                         >
-                          Confirm Bike Ride •{" "}
+                          Book Bike Ride •{" "}
                           {formatINR(estimate.estimated_fare_paise)}
                         </Button>
                       </>
@@ -1417,8 +1733,8 @@ export default function PassengerRidePage() {
           )}
         </div>
 
-        {/* Right Panel: Interactive OpenStreetMap / Leaflet Map */}
-        <div className="lg:col-span-7">
+        {/* Interactive OpenStreetMap / Leaflet Map (top on mobile, right on desktop) */}
+        <div className="order-1 lg:order-2 lg:col-span-7">
           <PassengerRideMap
             cityNameOrSlug={selectedCity?.slug || selectedCitySlug}
             zones={zonesQuery.data ?? []}
@@ -1463,10 +1779,11 @@ export default function PassengerRidePage() {
             routeError={routeError}
             selectMode={activeRide ? null : selectMode}
             onMapSelect={async (lat, lng) => {
+              if (activeRide) return;
               if (selectMode === "pickup") {
                 setSelectMode(null);
                 await updatePickupFromCoords(lat, lng);
-              } else if (selectMode === "dropoff") {
+              } else {
                 setSelectMode(null);
                 await updateDestFromCoords(lat, lng);
               }
@@ -1474,6 +1791,10 @@ export default function PassengerRidePage() {
             onPickupDragEnd={async (lat, lng) => {
               if (activeRide) return;
               await updatePickupFromCoords(lat, lng);
+            }}
+            onDestDragEnd={async (lat, lng) => {
+              if (activeRide) return;
+              await updateDestFromCoords(lat, lng);
             }}
             onLocateMe={async (lat, lng, accuracy) => {
               setUserGpsLocation({ lat, lng, accuracy });

@@ -603,25 +603,32 @@ export default function CaptainDashboardPage() {
       {/* Onboarding Checklist if not approved */}
       {profile && !isApproved && (
         <Card className="border-amber-300 bg-amber-50/60">
-          <CardHeader className="pb-3">
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-3">
             <CardTitle className="flex items-center gap-2 text-base text-amber-950">
               <AlertTriangle className="h-5 w-5 text-amber-600" />
               Complete Captain Onboarding to Go Online
             </CardTitle>
+            <Link href="/captain/profile">
+              <Button size="sm">Complete Onboarding (1 Page)</Button>
+            </Link>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             <div className="grid gap-2.5 sm:grid-cols-3">
               <Link
-                href="/captain/profile"
+                href="/captain/profile#step-profile"
                 className="flex items-center justify-between rounded-xl border border-amber-200 bg-white p-3.5 hover:border-brand-400"
               >
                 <span className="font-medium">1. Profile &amp; City</span>
-                <Badge variant={profile.city_id ? "success" : "warning"}>
-                  {profile.city_id ? "Done" : "Required"}
+                <Badge
+                  variant={
+                    profile.city_id && profile.full_name ? "success" : "warning"
+                  }
+                >
+                  {profile.city_id && profile.full_name ? "Done" : "Required"}
                 </Badge>
               </Link>
               <Link
-                href="/captain/profile"
+                href="/captain/profile#step-vehicle"
                 className="flex items-center justify-between rounded-xl border border-amber-200 bg-white p-3.5 hover:border-brand-400"
               >
                 <span className="font-medium">2. Register Bike</span>
@@ -634,10 +641,10 @@ export default function CaptainDashboardPage() {
                 </Badge>
               </Link>
               <Link
-                href="/captain/documents"
+                href="/captain/profile#step-kyc"
                 className="flex items-center justify-between rounded-xl border border-amber-200 bg-white p-3.5 hover:border-brand-400"
               >
-                <span className="font-medium">3. Minimal KYC (1 Doc)</span>
+                <span className="font-medium">3. Driving Licence</span>
                 <Badge
                   variant={
                     (profile.documents?.length ?? 0) > 0 ? "success" : "warning"
@@ -657,8 +664,7 @@ export default function CaptainDashboardPage() {
               {profile.online_block_reason
                 ? ` — ${profile.online_block_reason}`
                 : ""}{" "}
-              (Minimal verification active: only Driving Licence upload is
-              needed for Admin approval).
+              (Only Driving Licence upload is needed for Admin approval).
             </p>
           </CardContent>
         </Card>

@@ -35,6 +35,7 @@ import {
   useActivateCity,
   useAssignCityAdmin,
   useAuthorizeCity,
+  useAutoMetroZone,
   useCityAdmins,
   useCityCompliance,
   useCityPerformance,
@@ -42,6 +43,7 @@ import {
   useCitySettings,
   useCreateComplianceRecord,
   useDeactivateCity,
+  useQuickApproveCompliance,
   useRevokeCityAdmin,
   useRevokeCityAuthorization,
   useUpdateCity,
@@ -96,6 +98,8 @@ export function CityWorkspace({ city, onClose }: CityWorkspaceProps) {
   const activateCity = useActivateCity();
   const deactivateCity = useDeactivateCity();
   const authorizeCity = useAuthorizeCity();
+  const quickApproveCompliance = useQuickApproveCompliance();
+  const autoMetroZone = useAutoMetroZone();
   const revokeAuthorization = useRevokeCityAuthorization();
 
   const createCompliance = useCreateComplianceRecord();
@@ -569,14 +573,26 @@ export function CityWorkspace({ city, onClose }: CityWorkspaceProps) {
                   dates before operational authorization.
                 </p>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setAddCompOpen(true)}
-                leftIcon={<Plus className="h-4 w-4" />}
-              >
-                Add Custom Check
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {!city.is_operationally_authorized && (
+                  <Button
+                    size="sm"
+                    onClick={() => quickApproveCompliance.mutate(city.id)}
+                    isLoading={quickApproveCompliance.isPending}
+                    leftIcon={<ShieldCheck className="h-4 w-4" />}
+                  >
+                    Quick Approve &amp; Activate
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAddCompOpen(true)}
+                  leftIcon={<Plus className="h-4 w-4" />}
+                >
+                  Add Custom Check
+                </Button>
+              </div>
             </div>
 
             {complianceQuery.isLoading ? (
@@ -683,13 +699,27 @@ export function CityWorkspace({ city, onClose }: CityWorkspaceProps) {
                   to draw and reshape boundaries.
                 </p>
               </div>
-              <Link
-                href={`/admin/zones?cityId=${city.id}`}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-600"
-              >
-                Open Zone Workbench
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              </Link>
+              <div className="flex flex-wrap items-center gap-2">
+                {(zonesQuery.data?.length ?? 0) === 0 && (
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      autoMetroZone.mutate({ cityId: city.id, radiusKm: 35 })
+                    }
+                    isLoading={autoMetroZone.isPending}
+                    leftIcon={<MapPin className="h-3.5 w-3.5" />}
+                  >
+                    Auto-Create Metro Zone (35 km)
+                  </Button>
+                )}
+                <Link
+                  href={`/admin/zones?cityId=${city.id}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-600"
+                >
+                  Open Zone Workbench
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
             </div>
 
             {zonesQuery.isLoading ? (

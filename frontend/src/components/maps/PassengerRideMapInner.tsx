@@ -41,6 +41,7 @@ export interface PassengerRideMapProps {
   selectMode?: "pickup" | "dropoff" | null;
   onMapSelect?: (lat: number, lng: number) => void;
   onPickupDragEnd?: (lat: number, lng: number) => void;
+  onDestDragEnd?: (lat: number, lng: number) => void;
   onLocateMe?: (lat: number, lng: number, accuracy?: number) => void;
   heightClassName?: string;
   className?: string;
@@ -95,8 +96,9 @@ export default function PassengerRideMapInner({
   selectMode = null,
   onMapSelect,
   onPickupDragEnd,
+  onDestDragEnd,
   onLocateMe,
-  heightClassName = "h-[360px] sm:h-[440px] lg:h-[620px]",
+  heightClassName = "h-[280px] sm:h-[400px] lg:h-[640px]",
   className,
 }: PassengerRideMapProps) {
   const mapContainerRef = React.useRef<HTMLDivElement | null>(null);
@@ -141,11 +143,13 @@ export default function PassengerRideMapInner({
   const selectModeRef = React.useRef(selectMode);
   const onMapSelectRef = React.useRef(onMapSelect);
   const onPickupDragEndRef = React.useRef(onPickupDragEnd);
+  const onDestDragEndRef = React.useRef(onDestDragEnd);
   const initialCityRef = React.useRef(cityNameOrSlug);
 
   selectModeRef.current = selectMode;
   onMapSelectRef.current = onMapSelect;
   onPickupDragEndRef.current = onPickupDragEnd;
+  onDestDragEndRef.current = onDestDragEnd;
 
   // Initialize Leaflet map once
   React.useEffect(() => {
@@ -164,10 +168,10 @@ export default function PassengerRideMapInner({
     const userLayer = L.layerGroup().addTo(map);
 
     map.on("click", (e: L.LeafletMouseEvent) => {
-      if (!selectModeRef.current) return;
+      if (!onMapSelectRef.current) return;
       const lat = Number(e.latlng.lat.toFixed(6));
       const lng = Number(e.latlng.lng.toFixed(6));
-      onMapSelectRef.current?.(lat, lng);
+      onMapSelectRef.current(lat, lng);
     });
 
     leafletMapRef.current = map;
@@ -333,7 +337,15 @@ export default function PassengerRideMapInner({
         destMarkerRef.current.setLatLng([destination.lat, destination.lng]);
       } else {
         const marker = L.marker([destination.lat, destination.lng], {
-          icon: createMapPinIcon("#f97316", "Drop-off"),
+          icon: createMapPinIcon("#f97316", "Drop-off (drag)"),
+          draggable: true,
+        });
+        marker.on("dragend", () => {
+          const pos = marker.getLatLng();
+          onDestDragEndRef.current?.(
+            Number(pos.lat.toFixed(6)),
+            Number(pos.lng.toFixed(6))
+          );
         });
         marker.addTo(map);
         destMarkerRef.current = marker;
@@ -534,7 +546,7 @@ export default function PassengerRideMapInner({
       </div>
 
       {/* Select Mode Hint */}
-      {selectMode && (
+      {selectMode ? (
         <div className="pointer-events-none absolute bottom-7 left-3 z-[400] flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/90 px-3 py-2 text-xs font-medium text-white shadow-lg">
           <MapPin className="h-3.5 w-3.5 text-brand-400" />
           <span>
@@ -542,7 +554,12 @@ export default function PassengerRideMapInner({
             <strong className="capitalize">{selectMode}</strong> location
           </span>
         </div>
-      )}
+      ) : onMapSelect ? (
+        <div className="pointer-events-none hidden sm:flex absolute bottom-7 left-3 z-[400] items-center gap-1.5 rounded-xl border border-surface-border bg-white/95 px-2.5 py-1.5 text-[11px] font-medium text-text-secondary shadow-sm backdrop-blur">
+          <MapPin className="h-3.5 w-3.5 text-brand-500" />
+          <span>Tap map for drop-off • Drag pins anytime</span>
+        </div>
+      ) : null}
     </div>
   );
 }

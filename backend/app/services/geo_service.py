@@ -375,18 +375,23 @@ async def validate_trip_geography(
             "straight_line_distance_km": distance_km,
         }
 
-    # Prefer active matching pair in the same city
+    # Prefer active matching pair allowing both pickup & dropoff in the same city
     selected_pair: Optional[tuple[ServiceZone, City, ServiceZone, City]] = None
+    best_rank = -1
     for pz, pc in pickup_matches:
         for dz, dc in dropoff_matches:
-            if pc.id == dc.id:
-                if pz.is_active and dz.is_active:
-                    selected_pair = (pz, pc, dz, dc)
-                    break
-                if selected_pair is None:
-                    selected_pair = (pz, pc, dz, dc)
-        if selected_pair and selected_pair[0].is_active and selected_pair[2].is_active:
-            break
+            if pc.id != dc.id:
+                continue
+            rank = 0
+            if pz.is_active and dz.is_active:
+                rank += 2
+            if pz.allows_pickup and dz.allows_dropoff:
+                rank += 4
+            if pc.is_operationally_authorized and pc.is_active:
+                rank += 1
+            if rank > best_rank:
+                best_rank = rank
+                selected_pair = (pz, pc, dz, dc)
 
     if selected_pair is None:
         pz, pc = pickup_matches[0]
