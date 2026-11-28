@@ -31,10 +31,12 @@ export function useUpdateCaptainProfile() {
     mutationFn: (payload: {
       full_name?: string | null;
       email?: string | null;
+      mobile_number?: string | null;
       city_id?: string | null;
     }) => apiClient.put<CaptainDetail>("/captains/me", payload),
     onSuccess: (updated) => {
       queryClient.setQueryData(["captain", "profile"], updated);
+      queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
       toast.success("Captain profile updated");
     },
     onError: (err) => {

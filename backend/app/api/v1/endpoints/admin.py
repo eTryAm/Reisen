@@ -655,6 +655,15 @@ async def approve_captain(
     if captain.city_id is not None:
         await verify_city_access(current_user.id, captain.city_id, "captain.approve", db)
 
+    cap_user = (
+        await db.execute(select(User).where(User.id == captain.user_id, User.deleted_at.is_(None)))
+    ).scalar_one_or_none()
+    if not cap_user or not cap_user.mobile_number:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Captain must add a 10-digit mobile number before approval so riders and captains can call at pickup.",
+        )
+
     now_utc = datetime.now(timezone.utc)
     captain.status = CaptainStatus.approved
 

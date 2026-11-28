@@ -34,8 +34,10 @@ import { Input } from "@/components/ui/Input";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { Modal } from "@/components/ui/Modal";
 import { FareDisplay } from "@/components/shared/FareDisplay";
+import { PhoneInput } from "@/components/shared/PhoneInput";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { SOSModal } from "@/components/shared/SOSModal";
+import { useCompleteOnboarding, useCurrentUser } from "@/hooks/useAuth";
 import {
   LatLngPoint,
   PassengerRideMap,
@@ -170,6 +172,12 @@ function getFriendlyCoverageMessage(
 }
 
 export default function PassengerRidePage() {
+  const meQuery = useCurrentUser();
+  const completeOnboarding = useCompleteOnboarding();
+  const [mobilePromptOpen, setMobilePromptOpen] = React.useState(false);
+  const [bookingMobile, setBookingMobile] = React.useState("");
+  const [mobilePromptError, setMobilePromptError] = React.useState("");
+
   // Active cities & zones for coverage context
   const citiesQuery = useActiveCities();
   const activeCities = React.useMemo(
@@ -736,7 +744,7 @@ export default function PassengerRidePage() {
     setAppliedPromo(cleaned || null);
   };
 
-  const handleConfirmRide = async () => {
+  const submitRideBooking = async () => {
     if (!pickupPoint || !destPoint || !estimate?.is_serviceable) return;
     await createRideMutation.mutateAsync({
       pickup_latitude: pickupPoint.lat,
@@ -747,6 +755,36 @@ export default function PassengerRidePage() {
       destination_address: destText || destPoint.label || "Destination",
       promo_code: appliedPromo,
     });
+  };
+
+  const handleConfirmRide = async () => {
+    if (!pickupPoint || !destPoint || !estimate?.is_serviceable) return;
+    if (meQuery.data && !meQuery.data.mobile_number) {
+      setMobilePromptError("");
+      setMobilePromptOpen(true);
+      return;
+    }
+    await submitRideBooking();
+  };
+
+  const handleSaveMobileAndBook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!/^[6-9]\d{9}$/.test(bookingMobile)) {
+      setMobilePromptError("Please enter a valid 10-digit Indian mobile number.");
+      return;
+    }
+    setMobilePromptError("");
+    try {
+      await completeOnboarding.mutateAsync({
+        mobile_number: `+91${bookingMobile}`,
+      });
+      setMobilePromptOpen(false);
+      await submitRideBooking();
+    } catch (err) {
+      setMobilePromptError(
+        extractApiErrorMessage(err, "Could not save your mobile number.")
+      );
+    }
   };
 
   const handleShareRide = async () => {
@@ -1835,6 +1873,42 @@ export default function PassengerRidePage() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* 1-Time Mobile Number Prompt for Google Riders Before Booking */}
+      <Modal
+        open={mobilePromptOpen}
+        onOpenChange={setMobilePromptOpen}
+        title="Add Mobile Number for Pickup Call"
+        description="Asked only once — your assigned Captain needs your 10-digit number to call you at pickup."
+      >
+        <form onSubmit={handleSaveMobileAndBook} className="space-y-4">
+          <PhoneInput
+            label="Mobile Number"
+            value={bookingMobile}
+            onChange={(val) => {
+              setBookingMobile(val);
+              if (mobilePromptError) setMobilePromptError("");
+            }}
+            error={mobilePromptError}
+          />
+          <div className="flex justify-end gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setMobilePromptOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              isLoading={completeOnboarding.isPending || createRideMutation.isPending}
+              disabled={bookingMobile.length !== 10}
+            >
+              Save &amp; Book Ride
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       {/* SOS Safety Modal */}

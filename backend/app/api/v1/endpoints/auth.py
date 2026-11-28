@@ -282,6 +282,12 @@ async def _register_with_password(
     db: AsyncSession,
     redis: aioredis.Redis,
 ) -> TokenResponse:
+    if expected_user_type == UserType.captain and not payload.mobile_number:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A 10-digit mobile number is required to register as a Captain.",
+        )
+
     client_ip = request.client.host if request.client else "unknown"
     rate_key = f"register_rate:{client_ip}"
     reg_count = int(await redis.get(rate_key) or 0)

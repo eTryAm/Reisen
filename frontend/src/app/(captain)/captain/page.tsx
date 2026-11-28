@@ -619,13 +619,17 @@ export default function CaptainDashboardPage() {
                 href="/captain/profile#step-profile"
                 className="flex items-center justify-between rounded-xl border border-amber-200 bg-white p-3.5 hover:border-brand-400"
               >
-                <span className="font-medium">1. Profile &amp; City</span>
+                <span className="font-medium">1. Profile, Mobile &amp; City</span>
                 <Badge
                   variant={
-                    profile.city_id && profile.full_name ? "success" : "warning"
+                    profile.city_id && profile.full_name && profile.mobile_number
+                      ? "success"
+                      : "warning"
                   }
                 >
-                  {profile.city_id && profile.full_name ? "Done" : "Required"}
+                  {profile.city_id && profile.full_name && profile.mobile_number
+                    ? "Done"
+                    : "Required"}
                 </Badge>
               </Link>
               <Link

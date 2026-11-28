@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
 import redis.asyncio as aioredis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -80,10 +80,45 @@ async def update_my_profile(
     current_user: User = Depends(require_captain),
     db: AsyncSession = Depends(get_db),
 ):
-    """Update captain profile, validating city is active and operationally authorized."""
+    """Update captain profile, validating mobile uniqueness and active operating city."""
     captain = await _get_captain(current_user, db)
+
+    if payload.mobile_number is not None:
+        taken_mobile = (
+            await db.execute(
+                select(User).where(
+                    User.mobile_number == payload.mobile_number,
+                    User.id != current_user.id,
+                    User.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if taken_mobile is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This mobile number is already registered with another Reisen account.",
+            )
+        current_user.mobile_number = payload.mobile_number
+        current_user.is_verified = True
+
     if payload.email is not None:
-        current_user.email = payload.email.strip() or None
+        email_clean = payload.email.strip().lower() or None
+        if email_clean:
+            taken_email = (
+                await db.execute(
+                    select(User).where(
+                        func.lower(User.email) == email_clean,
+                        User.id != current_user.id,
+                        User.deleted_at.is_(None),
+                    )
+                )
+            ).scalar_one_or_none()
+            if taken_email is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This email is already registered with another Reisen account.",
+                )
+        current_user.email = email_clean
 
     if payload.city_id is not None:
         city = (
@@ -302,6 +337,11 @@ async def _set_captain_availability(
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Cannot go online while account status is '{cap_status}'",
+            )
+        if not current_user.mobile_number:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please add your 10-digit mobile number in your profile before going online",
             )
         if captain.city_id is None:
             raise HTTPException(

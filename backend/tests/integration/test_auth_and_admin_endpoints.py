@@ -189,7 +189,7 @@ async def test_password_register_login_refresh_and_cross_portal_isolation(client
 
 @pytest.mark.asyncio
 async def test_google_signin_signature_verification_and_mobile_onboarding(
-    client, monkeypatch
+    client, test_db: AsyncSession, monkeypatch
 ):
     from datetime import datetime, timedelta, timezone
     from cryptography.hazmat.primitives import serialization
@@ -381,4 +381,75 @@ async def test_google_signin_signature_verification_and_mobile_onboarding(
     assert ok_tok_res.status_code == 200, ok_tok_res.text
     assert ok_tok_res.json()["full_name"] == "Popup Rider"
     assert ok_tok_res.json()["needs_mobile_number"] is True
+
+    # Google Passenger without mobile cannot book a ride until linking mobile so Captain can call at pickup
+    popup_headers = {"Authorization": f"Bearer {ok_tok_res.json()['access_token']}"}
+    ride_no_mob = await client.post(
+        "/api/v1/rides/request",
+        json={
+            "pickup_latitude": 28.6139,
+            "pickup_longitude": 77.2090,
+            "destination_latitude": 28.6315,
+            "destination_longitude": 77.2167,
+        },
+        headers=popup_headers,
+    )
+    assert ride_no_mob.status_code == 400
+    assert "mobile number" in ride_no_mob.json()["detail"].lower()
+
+    # Captain credential registration MUST include a 10-digit mobile number
+    cap_no_mob_reg = await client.post(
+        "/api/v1/auth/captain/register",
+        json={
+            "full_name": "No Mobile Captain",
+            "email": "nomobilecap@example.com",
+            "password": "CaptainPass@123",
+        },
+    )
+    assert cap_no_mob_reg.status_code == 400
+
+    # Google Captain without mobile number has online_block_reason and cannot be approved until adding mobile in /captains/me
+    role_map = await seed_roles_and_permissions(test_db)
+    sup_admin = User(
+        mobile_number="9900000088",
+        email="supadmin.capgate@reisen.in",
+        hashed_password=hash_password("Admin@Reisen123"),
+        user_type=UserType.admin,
+        is_active=True,
+        is_verified=True,
+    )
+    test_db.add(sup_admin)
+    await test_db.flush()
+    test_db.add(UserRole(user_id=sup_admin.id, role_id=role_map["Super Admin"].id, city_id=None))
+    await test_db.commit()
+    sup_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(sup_admin.id), extra_claims={'user_type': 'admin'})}"
+    }
+
+    cap_google_headers = {"Authorization": f"Bearer {cap_res.json()['access_token']}"}
+    cap_profile_before = await client.get("/api/v1/captains/me", headers=cap_google_headers)
+    assert cap_profile_before.status_code == 200
+    captain_id = cap_profile_before.json()["id"]
+    assert "mobile number" in (cap_profile_before.json()["online_block_reason"] or "").lower()
+
+    approve_without_mobile = await client.post(
+        f"/api/v1/admin/captains/{captain_id}/approve",
+        headers=sup_headers,
+    )
+    assert approve_without_mobile.status_code == 400
+
+    cap_upd = await client.put(
+        "/api/v1/captains/me",
+        json={"full_name": "Vikram Captain", "mobile_number": "+91 9833344455"},
+        headers=cap_google_headers,
+    )
+    assert cap_upd.status_code == 200, cap_upd.text
+    assert cap_upd.json()["mobile_number"] == "9833344455"
+
+    approve_after_mobile = await client.post(
+        f"/api/v1/admin/captains/{captain_id}/approve",
+        headers=sup_headers,
+    )
+    assert approve_after_mobile.status_code == 200
+    assert approve_after_mobile.json()["status"] == "approved"
 

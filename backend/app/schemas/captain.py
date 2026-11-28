@@ -3,13 +3,26 @@
 from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schemas.auth import clean_indian_mobile
 
 
 class CaptainProfileUpdate(BaseModel):
     full_name: Optional[str] = None
     email: Optional[str] = None
+    mobile_number: Optional[str] = None
     city_id: Optional[UUID] = None
+
+    @field_validator("mobile_number")
+    @classmethod
+    def validate_mobile(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        stripped = v.strip()
+        if not stripped:
+            return None
+        return clean_indian_mobile(stripped)
 
 
 class VehicleUpsertRequest(BaseModel):

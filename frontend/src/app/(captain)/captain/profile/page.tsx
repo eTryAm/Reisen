@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
+import { PhoneInput } from "@/components/shared/PhoneInput";
 import { extractApiErrorMessage } from "@/hooks/useGeography";
 import { useLogout } from "@/hooks/useAuth";
 import { AccountSecurityCard } from "@/components/auth/AccountSecurityCard";
@@ -58,6 +59,7 @@ export default function CaptainProfilePage() {
   const uploadDoc = useUploadCaptainDocument();
 
   const [fullName, setFullName] = React.useState("");
+  const [mobile, setMobile] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [cityId, setCityId] = React.useState("");
 
@@ -74,6 +76,8 @@ export default function CaptainProfilePage() {
     const p = profileQuery.data;
     if (!p) return;
     setFullName(p.full_name || "");
+    const cleanMob = (p.mobile_number || "").replace(/\D/g, "");
+    setMobile(cleanMob.length === 12 && cleanMob.startsWith("91") ? cleanMob.slice(2) : cleanMob.slice(-10));
     setEmail(p.email || "");
     setCityId(p.city_id || "");
 
@@ -131,7 +135,7 @@ export default function CaptainProfilePage() {
     (d) => d.document_type === "driving_license_front"
   );
 
-  const step1Done = Boolean(profile.full_name && profile.city_id);
+  const step1Done = Boolean(profile.full_name && profile.mobile_number && profile.city_id);
   const step2Done = (profile.vehicles?.length ?? 0) > 0;
   const step3Done = Boolean(
     drivingLicenseDoc && drivingLicenseDoc.status !== "rejected"
@@ -155,6 +159,13 @@ export default function CaptainProfilePage() {
       toast.error("Full name required", "Please enter your full name.");
       return;
     }
+    if (!/^[6-9]\d{9}$/.test(mobile)) {
+      toast.error(
+        "Mobile number required",
+        "Enter your 10-digit Indian mobile number so riders can call you at pickup."
+      );
+      return;
+    }
     if (!cityId) {
       toast.error("Operating city required", "Please select your operating city.");
       return;
@@ -171,6 +182,7 @@ export default function CaptainProfilePage() {
     try {
       await updateProfile.mutateAsync({
         full_name: fullName.trim(),
+        mobile_number: `+91${mobile}`,
         email: email.trim() || null,
         city_id: cityId,
       });
@@ -329,14 +341,20 @@ export default function CaptainProfilePage() {
                 onChange={(e) => setFullName(e.target.value)}
                 required
               />
-              <Input
-                label="Email Address (Optional)"
-                type="email"
-                placeholder="captain@reisen.in"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+              <PhoneInput
+                label="Mobile Number (Required for Pickup Calls)"
+                value={mobile}
+                onChange={setMobile}
               />
             </div>
+
+            <Input
+              label="Email Address (Optional)"
+              type="email"
+              placeholder="captain@reisen.in"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
