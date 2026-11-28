@@ -397,6 +397,55 @@ async def test_google_signin_signature_verification_and_mobile_onboarding(
     assert ride_no_mob.status_code == 400
     assert "mobile number" in ride_no_mob.json()["detail"].lower()
 
+    # Duplicate mobile check happens before OTP dispatch
+    dup_otp_req = await client.post(
+        "/api/v1/auth/me/request-mobile-otp",
+        json={"mobile_number": "+91 9822233344"},
+        headers=popup_headers,
+    )
+    assert dup_otp_req.status_code == 409
+
+    # Send 1-time OTP to verify passenger's new number
+    mob_otp_req = await client.post(
+        "/api/v1/auth/me/request-mobile-otp",
+        json={"mobile_number": "+91 9844455566"},
+        headers=popup_headers,
+    )
+    assert mob_otp_req.status_code == 200, mob_otp_req.text
+    issued_otp = mob_otp_req.json()["dev_otp"]
+    assert issued_otp
+
+    # Wrong OTP is rejected and does NOT attach mobile number
+    bad_mob_otp = await client.post(
+        "/api/v1/auth/me/verify-mobile-otp",
+        json={"mobile_number": "9844455566", "otp": "000000"},
+        headers=popup_headers,
+    )
+    assert bad_mob_otp.status_code == 400
+
+    # Valid OTP verifies & permanently saves number so next booking requires zero OTP
+    ok_mob_otp = await client.post(
+        "/api/v1/auth/me/verify-mobile-otp",
+        json={"mobile_number": "+91 9844455566", "otp": issued_otp},
+        headers=popup_headers,
+    )
+    assert ok_mob_otp.status_code == 200, ok_mob_otp.text
+    assert ok_mob_otp.json()["mobile_number"] == "9844455566"
+    assert ok_mob_otp.json()["needs_mobile_number"] is False
+
+    # Subsequent booking passes the mobile gate cleanly (reaches geo validation since no city seeded here)
+    ride_after_otp = await client.post(
+        "/api/v1/rides/request",
+        json={
+            "pickup_latitude": 28.6139,
+            "pickup_longitude": 77.2090,
+            "destination_latitude": 28.6315,
+            "destination_longitude": 77.2167,
+        },
+        headers=popup_headers,
+    )
+    assert "mobile number" not in ride_after_otp.json().get("detail", "").lower()
+
     # Captain credential registration MUST include a 10-digit mobile number
     cap_no_mob_reg = await client.post(
         "/api/v1/auth/captain/register",

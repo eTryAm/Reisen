@@ -11,12 +11,8 @@ import {
   CardTitle,
 } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
-import { PhoneInput } from "@/components/shared/PhoneInput";
-import {
-  useCompleteOnboarding,
-  useCurrentUser,
-  useSetPassword,
-} from "@/hooks/useAuth";
+import { VerifyMobileOTPForm } from "@/components/auth/VerifyMobileOTPForm";
+import { useCurrentUser, useSetPassword } from "@/hooks/useAuth";
 
 interface AccountSecurityCardProps {
   mobileNumber?: string | null;
@@ -28,24 +24,13 @@ export function AccountSecurityCard({
   roleLabel = "rides",
 }: AccountSecurityCardProps) {
   const meQuery = useCurrentUser();
-  const completeOnboarding = useCompleteOnboarding();
   const setPassword = useSetPassword();
 
-  const [mobileInput, setMobileInput] = React.useState("");
   const [currentPassword, setCurrentPassword] = React.useState("");
   const [newPassword, setNewPassword] = React.useState("");
   const [passwordError, setPasswordError] = React.useState("");
 
   const hasPassword = Boolean(meQuery.data?.has_password);
-
-  const handleSaveMobile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!/^[6-9]\d{9}$/.test(mobileInput)) return;
-    await completeOnboarding.mutateAsync({
-      mobile_number: `+91${mobileInput}`,
-    });
-    setMobileInput("");
-  };
 
   const handleSavePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,26 +68,13 @@ export function AccountSecurityCard({
       </CardHeader>
       <CardContent className="space-y-5">
         {!mobileNumber ? (
-          <form
-            onSubmit={handleSaveMobile}
-            className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4"
-          >
+          <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
             <div className="flex items-center gap-2 text-sm font-semibold text-amber-950">
               <Phone className="h-4 w-4 text-amber-700" />
-              Add your 10-digit mobile number for {roleLabel}
+              Verify your 10-digit mobile number once for {roleLabel}
             </div>
-            <PhoneInput value={mobileInput} onChange={setMobileInput} />
-            <div className="flex justify-end">
-              <Button
-                type="submit"
-                size="sm"
-                isLoading={completeOnboarding.isPending}
-                disabled={mobileInput.length !== 10}
-              >
-                Save Mobile Number
-              </Button>
-            </div>
-          </form>
+            <VerifyMobileOTPForm submitLabel="Verify & Save Number" />
+          </div>
         ) : (
           <div className="flex items-center justify-between rounded-xl border border-surface-border bg-surface-secondary/50 px-4 py-3 text-sm">
             <span className="text-text-secondary">Linked Mobile Number</span>

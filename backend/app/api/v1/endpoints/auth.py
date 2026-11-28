@@ -179,7 +179,12 @@ async def _build_me_payload(user: User, db: AsyncSession) -> dict:
     }
 
 
-async def _issue_otp(mobile_number: str, scope: str, redis: aioredis.Redis) -> OTPResponse:
+async def _issue_otp(
+    mobile_number: str,
+    scope: str,
+    redis: aioredis.Redis,
+    key_prefix: str = "otp",
+) -> OTPResponse:
     """Rate-limit, generate, hash, store OTP in Redis, and dispatch via NotificationOTPService."""
     provider = get_sms_provider()
     if provider.provider_name == "disabled":
@@ -195,8 +200,8 @@ async def _issue_otp(mobile_number: str, scope: str, redis: aioredis.Redis) -> O
 
     otp = generate_otp()
     otp_hash = hash_otp(otp)
-    otp_key = f"otp:{mobile_number}"
-    attempts_key = f"otp_attempts:{mobile_number}"
+    otp_key = f"{key_prefix}:{mobile_number}"
+    attempts_key = f"{key_prefix}_attempts:{mobile_number}"
 
     expire_seconds = settings.OTP_EXPIRE_MINUTES * 60
     await redis.set(otp_key, otp_hash, ex=expire_seconds)
@@ -216,16 +221,15 @@ async def _issue_otp(mobile_number: str, scope: str, redis: aioredis.Redis) -> O
     )
 
 
-async def _verify_otp_and_login(
+async def _validate_and_consume_otp(
     mobile_number: str,
     otp: str,
-    expected_user_type: UserType,
-    db: AsyncSession,
     redis: aioredis.Redis,
-) -> TokenResponse:
-    """Verify OTP against Redis hash, upsert User & role profile, and issue tokens."""
-    otp_key = f"otp:{mobile_number}"
-    attempts_key = f"otp_attempts:{mobile_number}"
+    key_prefix: str = "otp",
+) -> None:
+    """Verify OTP against stored Redis hash and delete on success."""
+    otp_key = f"{key_prefix}:{mobile_number}"
+    attempts_key = f"{key_prefix}_attempts:{mobile_number}"
 
     stored_hash = await redis.get(otp_key)
     if not stored_hash:
@@ -250,6 +254,17 @@ async def _verify_otp_and_login(
         )
 
     await redis.delete(otp_key, attempts_key)
+
+
+async def _verify_otp_and_login(
+    mobile_number: str,
+    otp: str,
+    expected_user_type: UserType,
+    db: AsyncSession,
+    redis: aioredis.Redis,
+) -> TokenResponse:
+    """Verify OTP against Redis hash, upsert User & role profile, and issue tokens."""
+    await _validate_and_consume_otp(mobile_number, otp, redis)
 
     user = (
         await db.execute(
@@ -709,17 +724,15 @@ async def get_authenticated_user(
     return await _build_me_payload(current_user, db)
 
 
-@router.post("/me/complete-onboarding")
-async def complete_user_onboarding(
-    payload: CompleteOnboardingRequest,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Save 1-time mobile number (and optional name/password) after Google or minimal signup."""
+async def _assert_mobile_available_for_user(
+    mobile_number: str,
+    current_user: User,
+    db: AsyncSession,
+) -> None:
     taken = (
         await db.execute(
             select(User).where(
-                User.mobile_number == payload.mobile_number,
+                User.mobile_number == mobile_number,
                 User.id != current_user.id,
                 User.deleted_at.is_(None),
             )
@@ -730,6 +743,54 @@ async def complete_user_onboarding(
             status_code=status.HTTP_409_CONFLICT,
             detail="This mobile number is already linked to another Reisen account.",
         )
+
+
+@router.post("/me/request-mobile-otp", response_model=OTPResponse)
+async def request_mobile_verification_otp(
+    payload: OTPRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Send a 1-time OTP to verify and attach a mobile number to the signed-in user."""
+    await _assert_mobile_available_for_user(payload.mobile_number, current_user, db)
+    return await _issue_otp(
+        payload.mobile_number,
+        f"verify_mobile:{current_user.id}",
+        redis,
+        key_prefix=f"otp_link:{current_user.id}",
+    )
+
+
+@router.post("/me/verify-mobile-otp")
+async def verify_mobile_verification_otp(
+    payload: OTPVerify,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Verify the 1-time OTP and permanently save the verified mobile number on the account."""
+    await _assert_mobile_available_for_user(payload.mobile_number, current_user, db)
+    await _validate_and_consume_otp(
+        payload.mobile_number,
+        payload.otp,
+        redis,
+        key_prefix=f"otp_link:{current_user.id}",
+    )
+    current_user.mobile_number = payload.mobile_number
+    current_user.is_verified = True
+    await db.flush()
+    return await _build_me_payload(current_user, db)
+
+
+@router.post("/me/complete-onboarding")
+async def complete_user_onboarding(
+    payload: CompleteOnboardingRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save 1-time mobile number (and optional name/password) after Google or minimal signup."""
+    await _assert_mobile_available_for_user(payload.mobile_number, current_user, db)
 
     current_user.mobile_number = payload.mobile_number
     current_user.is_verified = True

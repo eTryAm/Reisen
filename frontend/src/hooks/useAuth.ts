@@ -137,6 +137,52 @@ export function useGoogleAuth(role: "passenger" | "captain" = "passenger") {
   });
 }
 
+export function useRequestMobileOTP() {
+  return useMutation({
+    mutationFn: (payload: OTPRequestPayload) =>
+      apiClient.post<{ message: string; dev_otp?: string | null }>(
+        "/auth/me/request-mobile-otp",
+        payload
+      ),
+    onSuccess: (data) => {
+      toast.success(
+        "Verification OTP sent",
+        data.dev_otp
+          ? `Development OTP: ${data.dev_otp}`
+          : "Enter the 6-digit OTP sent to your mobile number."
+      );
+    },
+    onError: (err) => {
+      toast.error(
+        "Failed to send OTP",
+        extractApiErrorMessage(err, "Please check your mobile number and try again.")
+      );
+    },
+  });
+}
+
+export function useVerifyMobileOTP() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: OTPVerifyPayload) =>
+      apiClient.post<AuthenticatedMe>("/auth/me/verify-mobile-otp", payload),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["auth", "me"], updated);
+      queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
+      queryClient.invalidateQueries({ queryKey: ["passenger", "profile"] });
+      queryClient.invalidateQueries({ queryKey: ["captain", "profile"] });
+      toast.success("Mobile number verified!");
+    },
+    onError: (err) => {
+      toast.error(
+        "Invalid OTP",
+        extractApiErrorMessage(err, "Please check the 6-digit code and try again.")
+      );
+    },
+  });
+}
+
 export function useCompleteOnboarding() {
   const queryClient = useQueryClient();
 
