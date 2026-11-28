@@ -494,22 +494,6 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
             </div>
           ) : (
             <div className="space-y-4">
-              {/* Primary 1-click Google Sign-In */}
-              <GoogleSignInButton
-                clientId={effectiveGoogleClientId}
-                providersLoading={providersQuery.isLoading}
-                isSubmitting={googleAuth.isPending}
-                onCredential={handleGoogleCredential}
-              />
-
-              <div className="relative flex items-center py-0.5">
-                <div className="flex-grow border-t border-surface-border" />
-                <span className="mx-3 shrink-0 text-[11px] font-medium uppercase tracking-wider text-text-muted">
-                  or with credentials
-                </span>
-                <div className="flex-grow border-t border-surface-border" />
-              </div>
-
               {/* Sign In / Create Account segmented toggle */}
               <div className="grid grid-cols-2 rounded-xl bg-surface-secondary p-1">
                 <button
@@ -667,6 +651,22 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
                   </Button>
                 </form>
               )}
+
+              <div className="relative flex items-center py-0.5">
+                <div className="flex-grow border-t border-surface-border" />
+                <span className="mx-3 shrink-0 text-[11px] font-medium uppercase tracking-wider text-text-muted">
+                  or
+                </span>
+                <div className="flex-grow border-t border-surface-border" />
+              </div>
+
+              {/* Continue with Google cleanly below Login / Sign Up */}
+              <GoogleSignInButton
+                clientId={effectiveGoogleClientId}
+                providersLoading={providersQuery.isLoading}
+                isSubmitting={googleAuth.isPending}
+                onCredential={handleGoogleCredential}
+              />
 
               <div className="pt-0.5 text-center">
                 <button

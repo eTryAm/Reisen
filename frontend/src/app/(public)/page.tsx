@@ -411,7 +411,15 @@ export default function LandingPage() {
 
           <div className="mt-10 flex flex-col items-center justify-between gap-4 border-t border-slate-800 pt-6 text-xs text-slate-500 sm:flex-row">
             <p>© {new Date().getFullYear()} Reisen Mobility Pvt. Ltd. All rights reserved.</p>
-            <p>Bike-Only Urban Mobility • India</p>
+            <div className="flex items-center gap-4">
+              <Link href="/privacy" className="hover:text-brand-400 transition-colors">
+                Privacy Policy
+              </Link>
+              <Link href="/terms" className="hover:text-brand-400 transition-colors">
+                Terms
+              </Link>
+              <span>Bike-Only Urban Mobility • India</span>
+            </div>
           </div>
         </div>
       </footer>
