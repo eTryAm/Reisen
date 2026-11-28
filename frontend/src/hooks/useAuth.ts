@@ -91,9 +91,13 @@ export function usePasswordLogin(role: "passenger" | "captain" = "passenger") {
       setTokens(data);
       queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
       toast.success("Welcome back to Reisen!");
-      if (!data.needs_mobile_number) {
-        router.push(role === "captain" ? "/captain" : "/ride");
-      }
+      router.push(
+        role === "captain"
+          ? data.needs_mobile_number
+            ? "/captain/profile"
+            : "/captain"
+          : "/ride"
+      );
     },
     onError: (err) => {
       toast.error(
@@ -115,12 +119,14 @@ export function useGoogleAuth(role: "passenger" | "captain" = "passenger") {
     onSuccess: (data) => {
       setTokens(data);
       queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
-      toast.success(
-        data.needs_mobile_number ? "Google account connected!" : "Signed in with Google"
+      toast.success("Signed in with Google");
+      router.push(
+        role === "captain"
+          ? data.needs_mobile_number
+            ? "/captain/profile"
+            : "/captain"
+          : "/ride"
       );
-      if (!data.needs_mobile_number) {
-        router.push(role === "captain" ? "/captain" : "/ride");
-      }
     },
     onError: (err) => {
       toast.error(

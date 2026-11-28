@@ -256,13 +256,15 @@ async def _serialize_captain_active_ride(
 
     p_row = (
         await db.execute(
-            select(Passenger, UserProfile)
+            select(Passenger, UserProfile, User)
             .outerjoin(UserProfile, UserProfile.user_id == Passenger.user_id)
+            .outerjoin(User, User.id == Passenger.user_id)
             .where(Passenger.id == req.passenger_id)
         )
     ).first()
     p_rating = p_row[0].rating_average if p_row else 0.0
     p_name = _mask_passenger_name(p_row[1].full_name if p_row and p_row[1] else None)
+    p_mobile = p_row[2].mobile_number if p_row and p_row[2] else None
 
     snap = req.fare_breakdown_snapshot or {}
     fare_for_calc = ride.final_fare_paise if ride.final_fare_paise is not None else (req.estimated_fare_paise or 0)
@@ -286,6 +288,7 @@ async def _serialize_captain_active_ride(
         pickup_zone_name=pz_name,
         destination_zone_name=dz_name,
         passenger_masked_name=p_name,
+        passenger_mobile_number=p_mobile,
         passenger_rating=p_rating,
         pickup_address=req.pickup_address,
         pickup_latitude=req.pickup_latitude,

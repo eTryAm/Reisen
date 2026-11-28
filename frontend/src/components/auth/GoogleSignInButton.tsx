@@ -3,29 +3,29 @@
 import * as React from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
+import { GoogleAuthPayload } from "@/types/auth";
+
+interface GoogleTokenResponse {
+  access_token?: string;
+  error?: string;
+  error_description?: string;
+}
+
+interface GoogleTokenClient {
+  requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
+}
 
 declare global {
   interface Window {
     google?: {
       accounts?: {
-        id?: {
-          initialize: (config: {
+        oauth2?: {
+          initTokenClient: (config: {
             client_id: string;
-            callback: (response: { credential?: string }) => void;
-            auto_select?: boolean;
-            ux_mode?: "popup" | "redirect";
-          }) => void;
-          renderButton: (
-            parent: HTMLElement,
-            options: {
-              theme?: "outline" | "filled_blue" | "filled_black";
-              size?: "large" | "medium" | "small";
-              text?: "signin_with" | "signup_with" | "continue_with" | "signin";
-              shape?: "rectangular" | "pill" | "circle" | "square";
-              logo_alignment?: "left" | "center";
-              width?: number;
-            }
-          ) => void;
+            scope: string;
+            callback: (response: GoogleTokenResponse) => void;
+            error_callback?: (err: { type?: string; message?: string }) => void;
+          }) => GoogleTokenClient;
         };
       };
     };
@@ -36,7 +36,7 @@ interface GoogleSignInButtonProps {
   clientId?: string | null;
   providersLoading?: boolean;
   isSubmitting?: boolean;
-  onCredential: (idToken: string) => void;
+  onCredential: (payload: GoogleAuthPayload) => void;
 }
 
 const GSI_SCRIPT_SRC = "https://accounts.google.com/gsi/client";
@@ -70,61 +70,60 @@ export function GoogleSignInButton({
   isSubmitting = false,
   onCredential,
 }: GoogleSignInButtonProps) {
-  const buttonContainerRef = React.useRef<HTMLDivElement | null>(null);
   const callbackRef = React.useRef(onCredential);
   callbackRef.current = onCredential;
+  const tokenClientRef = React.useRef<GoogleTokenClient | null>(null);
 
-  const [gsiReady, setGsiReady] = React.useState(false);
+  const [openingPopup, setOpeningPopup] = React.useState(false);
   const [scriptFailed, setScriptFailed] = React.useState(false);
 
   const effectiveClientId = (clientId || "").trim();
 
   React.useEffect(() => {
+    tokenClientRef.current = null;
     if (!effectiveClientId || typeof window === "undefined") {
-      setGsiReady(false);
       return;
     }
 
     let cancelled = false;
 
-    const initGsi = () => {
-      if (cancelled || !window.google?.accounts?.id || !buttonContainerRef.current) {
-        return;
-      }
+    const initTokenClient = () => {
+      if (cancelled || !window.google?.accounts?.oauth2) return;
       try {
-        window.google.accounts.id.initialize({
+        tokenClientRef.current = window.google.accounts.oauth2.initTokenClient({
           client_id: effectiveClientId,
+          scope: "openid email profile",
           callback: (resp) => {
-            if (resp?.credential) {
-              callbackRef.current(resp.credential);
+            setOpeningPopup(false);
+            if (resp?.access_token) {
+              callbackRef.current({ access_token: resp.access_token });
+              return;
+            }
+            if (resp?.error && resp.error !== "access_denied") {
+              toast.error(
+                "Google Sign-In failed",
+                resp.error_description || "Unable to complete Google sign in."
+              );
             }
           },
-          auto_select: false,
-          ux_mode: "popup",
+          error_callback: (err) => {
+            setOpeningPopup(false);
+            if (err?.type === "popup_failed_to_open") {
+              toast.error(
+                "Popup blocked",
+                "Please allow popups for this site to sign in with Google."
+              );
+            }
+          },
         });
-
-        const containerWidth = Math.min(
-          392,
-          Math.max(260, buttonContainerRef.current.offsetWidth || 360)
-        );
-        buttonContainerRef.current.innerHTML = "";
-        window.google.accounts.id.renderButton(buttonContainerRef.current, {
-          theme: "outline",
-          size: "large",
-          text: "continue_with",
-          shape: "rectangular",
-          logo_alignment: "center",
-          width: containerWidth,
-        });
-        setGsiReady(true);
         setScriptFailed(false);
       } catch {
         setScriptFailed(true);
       }
     };
 
-    if (window.google?.accounts?.id) {
-      initGsi();
+    if (window.google?.accounts?.oauth2) {
+      initTokenClient();
       return () => {
         cancelled = true;
       };
@@ -141,7 +140,7 @@ export function GoogleSignInButton({
       document.head.appendChild(script);
     }
 
-    const onLoad = () => initGsi();
+    const onLoad = () => initTokenClient();
     const onError = () => {
       if (!cancelled) setScriptFailed(true);
     };
@@ -156,52 +155,46 @@ export function GoogleSignInButton({
     };
   }, [effectiveClientId]);
 
-  const handleFallbackClick = () => {
-    if (providersLoading) return;
+  const handleClick = () => {
+    if (providersLoading || isSubmitting || openingPopup) return;
     if (!effectiveClientId) {
       toast.info(
         "Google Sign-In setup needed",
-        "Add GOOGLE_CLIENT_ID in Render Environment Settings to activate 1-click Google login."
+        "Add GOOGLE_CLIENT_ID in Render Environment Settings to activate Google login."
       );
       return;
     }
-    if (scriptFailed) {
+    if (scriptFailed || !tokenClientRef.current) {
       toast.error(
-        "Google script blocked",
-        "Please allow accounts.google.com in your browser or use Mobile/Email Sign In below."
+        "Google Sign-In unavailable",
+        "Allow accounts.google.com popups/scripts or sign in with your password above."
       );
       return;
     }
-    toast.info("Loading Google Sign-In...", "Please try tapping Continue with Google again.");
+    setOpeningPopup(true);
+    tokenClientRef.current.requestAccessToken({ prompt: "select_account" });
   };
 
-  return (
-    <div className="relative w-full">
-      {effectiveClientId && !scriptFailed && (
-        <div
-          ref={buttonContainerRef}
-          className={gsiReady ? "flex min-h-[44px] w-full justify-center" : "hidden"}
-        />
-      )}
+  const busy = isSubmitting || openingPopup;
 
-      {(!effectiveClientId || scriptFailed || !gsiReady) && (
-        <button
-          type="button"
-          onClick={handleFallbackClick}
-          disabled={isSubmitting}
-          className="flex h-11 w-full items-center justify-center gap-3 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 shadow-sm transition-colors hover:bg-slate-50 active:bg-slate-100 disabled:opacity-60"
-        >
+  return (
+    <button
+      type="button"
+      onClick={handleClick}
+      disabled={busy || providersLoading}
+      className="flex h-11 w-full items-center justify-center gap-3 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 shadow-sm transition-colors hover:bg-slate-50 active:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      {busy ? (
+        <>
+          <Loader2 className="h-4 w-4 animate-spin text-brand-500" />
+          <span>{isSubmitting ? "Signing in with Google..." : "Choose Google account..."}</span>
+        </>
+      ) : (
+        <>
           <GoogleLogo />
           <span>Continue with Google</span>
-        </button>
+        </>
       )}
-
-      {isSubmitting && (
-        <div className="absolute inset-0 flex items-center justify-center gap-2 rounded-xl bg-white/90 text-sm font-medium text-text-primary backdrop-blur-[1px]">
-          <Loader2 className="h-4 w-4 animate-spin text-brand-500" />
-          Signing in with Google...
-        </div>
-      )}
-    </div>
+    </button>
   );
 }

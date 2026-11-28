@@ -331,3 +331,54 @@ async def test_google_signin_signature_verification_and_mobile_onboarding(
     assert cap_res_2.status_code == 200
     assert cap_res_2.json()["user_id"] == cap_res.json()["user_id"]
 
+    # Google OAuth2 access_token flow (from popup token client) also verifies tokeninfo aud + userinfo
+    class _FakeResp:
+        def __init__(self, status_code: int, body: dict):
+            self.status_code = status_code
+            self._body = body
+
+        def json(self):
+            return self._body
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get(self, url, params=None, headers=None):
+            if "tokeninfo" in url:
+                tok = (params or {}).get("access_token")
+                if tok == "ya29.evil_token_aud":
+                    return _FakeResp(200, {"aud": "other-client.apps.googleusercontent.com", "email_verified": "true"})
+                return _FakeResp(200, {"aud": test_client_id, "email_verified": "true", "sub": "google-sub-token-300"})
+            return _FakeResp(
+                200,
+                {
+                    "sub": "google-sub-token-300",
+                    "email": "popup.rider@gmail.com",
+                    "email_verified": True,
+                    "name": "Popup Rider",
+                },
+            )
+
+    monkeypatch.setattr(google_auth_service.httpx, "AsyncClient", _FakeAsyncClient)
+
+    bad_tok_res = await client.post(
+        "/api/v1/auth/passenger/google",
+        json={"access_token": "ya29.evil_token_aud"},
+    )
+    assert bad_tok_res.status_code == 401
+
+    ok_tok_res = await client.post(
+        "/api/v1/auth/passenger/google",
+        json={"access_token": "ya29.valid_popup_access_token"},
+    )
+    assert ok_tok_res.status_code == 200, ok_tok_res.text
+    assert ok_tok_res.json()["full_name"] == "Popup Rider"
+    assert ok_tok_res.json()["needs_mobile_number"] is True
+

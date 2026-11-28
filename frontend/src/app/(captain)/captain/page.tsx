@@ -12,6 +12,7 @@ import {
   KeyRound,
   MapPin,
   Navigation,
+  Phone,
   Radio,
   RefreshCw,
   Satellite,
@@ -852,7 +853,23 @@ export default function CaptainDashboardPage() {
                 </p>
               </div>
             </div>
-            <StatusBadge status={activeRide.status} />
+            <div className="flex items-center gap-2">
+              {activeRide.passenger_mobile_number ? (
+                <a
+                  href={`tel:${activeRide.passenger_mobile_number}`}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-3 py-1.5 text-xs font-semibold text-status-success transition-colors hover:bg-green-100"
+                  title={`Call passenger ${activeRide.passenger_mobile_number}`}
+                >
+                  <Phone className="h-3.5 w-3.5" />
+                  Call Passenger
+                </a>
+              ) : (
+                <span className="rounded-full bg-surface-secondary px-2.5 py-1 text-[11px] font-medium text-text-muted">
+                  No phone added
+                </span>
+              )}
+              <StatusBadge status={activeRide.status} />
+            </div>
           </CardHeader>
 
           <CardContent className="space-y-5">

@@ -287,6 +287,7 @@ async def test_end_to_end_ride_dispatch_otp_completion_ledger_and_rating(
     assert len(offers1) == 1
     assert offers1[0]["request_id"] == req_id
     assert offers1[0]["passenger_masked_name"] == "Ananya R."
+    assert "passenger_mobile_number" not in offers1[0]  # Privacy before acceptance
 
     dec = await client.post(f"/api/v1/captains/me/rides/{req_id}/decline", headers=c2_headers)
     assert dec.status_code == 200
@@ -297,6 +298,7 @@ async def test_end_to_end_ride_dispatch_otp_completion_ledger_and_rating(
     acc_data = acc.json()
     ride_id = acc_data["ride_id"]
     assert acc_data["status"] == "CAPTAIN_ASSIGNED"
+    assert acc_data["passenger_mobile_number"] == "9800001001"
     assert "start_otp" not in acc_data  # Never leaked to Captain!
 
     # Second captain trying to accept gets 409 Conflict

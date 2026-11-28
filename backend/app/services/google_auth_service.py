@@ -154,3 +154,75 @@ async def verify_google_id_token(id_token: str) -> GoogleIdentity:
         full_name=name,
         picture_url=picture,
     )
+
+
+async def verify_google_access_token(access_token: str) -> GoogleIdentity:
+    """Verify a Google OAuth2 access token against tokeninfo + userinfo endpoints."""
+    settings = get_settings()
+    allowed_client_ids = settings.google_client_ids
+    if not allowed_client_ids:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Continue with Google is not configured yet. Configure GOOGLE_CLIENT_ID to enable it.",
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            tokeninfo_resp = await client.get(
+                "https://oauth2.googleapis.com/tokeninfo",
+                params={"access_token": access_token},
+            )
+            if tokeninfo_resp.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Google access token expired or invalid. Please continue with Google again.",
+                )
+            tokeninfo = tokeninfo_resp.json()
+
+            aud = str(tokeninfo.get("aud") or tokeninfo.get("azp") or "").strip()
+            if aud not in allowed_client_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Google token audience does not match this application.",
+                )
+
+            userinfo_resp = await client.get(
+                "https://www.googleapis.com/oauth2/v3/userinfo",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            if userinfo_resp.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Unable to load Google profile details. Please try again.",
+                )
+            claims = userinfo_resp.json()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to reach Google authentication servers. Please try again.",
+        ) from exc
+
+    sub = str(claims.get("sub") or tokeninfo.get("sub") or "").strip()
+    email = str(claims.get("email") or tokeninfo.get("email") or "").strip().lower()
+    email_verified = (
+        claims.get("email_verified") in (True, "true", "True")
+        or tokeninfo.get("email_verified") in (True, "true", "True")
+    )
+
+    if not sub or not email or not email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google account must have a verified email address.",
+        )
+
+    name = str(claims.get("name") or "").strip() or None
+    picture = str(claims.get("picture") or "").strip() or None
+    return GoogleIdentity(
+        sub=sub,
+        email=email,
+        email_verified=True,
+        full_name=name,
+        picture_url=picture,
+    )

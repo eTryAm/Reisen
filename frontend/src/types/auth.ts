@@ -39,7 +39,8 @@ export interface PasswordLoginPayload {
 }
 
 export interface GoogleAuthPayload {
-  id_token: string;
+  id_token?: string;
+  access_token?: string;
 }
 
 export interface CompleteOnboardingPayload {

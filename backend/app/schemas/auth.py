@@ -103,11 +103,18 @@ class PasswordLoginRequest(BaseModel):
 
 
 class GoogleAuthRequest(BaseModel):
-    id_token: str = Field(
-        ...,
+    id_token: Optional[str] = Field(
+        default=None,
         min_length=10,
         validation_alias=AliasChoices("id_token", "credential"),
     )
+    access_token: Optional[str] = Field(default=None, min_length=10)
+
+    @model_validator(mode="after")
+    def require_token(self):
+        if not self.id_token and not self.access_token:
+            raise ValueError("Google credential or access token is required")
+        return self
 
 
 class CompleteOnboardingRequest(BaseModel):

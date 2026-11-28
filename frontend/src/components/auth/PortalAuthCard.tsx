@@ -29,7 +29,6 @@ import { PhoneInput } from "@/components/shared/PhoneInput";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 import {
   useAuthProviders,
-  useCompleteOnboarding,
   useGoogleAuth,
   usePasswordLogin,
   usePasswordRegister,
@@ -39,6 +38,7 @@ import {
 import { extractApiErrorMessage } from "@/hooks/useGeography";
 import { apiClient } from "@/lib/api-client";
 import { useAuthStore } from "@/store/authStore";
+import { GoogleAuthPayload } from "@/types/auth";
 import { cn } from "@/lib/utils";
 
 interface PortalAuthCardProps {
@@ -46,14 +46,13 @@ interface PortalAuthCardProps {
 }
 
 type AuthTab = "signin" | "signup";
-type AuthView = "credentials" | "otp" | "complete_mobile";
+type AuthView = "credentials" | "otp";
 
 export function PortalAuthCard({ role }: PortalAuthCardProps) {
   const router = useRouter();
   const { userType } = useAuthStore();
   const isCaptain = role === "captain";
   const targetRoute = isCaptain ? "/captain" : "/ride";
-  const signupTargetRoute = isCaptain ? "/captain/profile" : "/ride";
 
   const [checkingSession, setCheckingSession] = React.useState(true);
   const [view, setView] = React.useState<AuthView>("credentials");
@@ -71,11 +70,6 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
   const [signupPassword, setSignupPassword] = React.useState("");
   const [showSignupPw, setShowSignupPw] = React.useState(false);
 
-  // Google 1-time mobile completion fields
-  const [googleName, setGoogleName] = React.useState("");
-  const [completeMobile, setCompleteMobile] = React.useState("");
-  const [completePassword, setCompletePassword] = React.useState("");
-
   // Optional OTP fields
   const [otpStep, setOtpStep] = React.useState<"phone" | "code">("phone");
   const [otpMobile, setOtpMobile] = React.useState("");
@@ -89,7 +83,6 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
   const passwordLogin = usePasswordLogin(role);
   const passwordRegister = usePasswordRegister(role);
   const googleAuth = useGoogleAuth(role);
-  const completeOnboarding = useCompleteOnboarding();
   const requestOTP = useRequestOTP(role);
   const verifyOTP = useVerifyOTP(role);
 
@@ -97,7 +90,7 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
   const effectiveGoogleClientId =
     envGoogleClientId || providersQuery.data?.google_client_id || null;
 
-  // Auto-resume active session so returning users are never forced to log in again
+  // Auto-resume active session so returning users go straight in without logging in again
   React.useEffect(() => {
     let active = true;
     const checkExisting = async () => {
@@ -127,14 +120,10 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
     return () => clearInterval(timer);
   }, [countdown]);
 
-  const handleGoogleCredential = async (idToken: string) => {
+  const handleGoogleCredential = async (payload: GoogleAuthPayload) => {
     setFormError("");
     try {
-      const tokens = await googleAuth.mutateAsync({ id_token: idToken });
-      if (tokens.needs_mobile_number) {
-        setGoogleName(tokens.full_name || "");
-        setView("complete_mobile");
-      }
+      await googleAuth.mutateAsync(payload);
     } catch (err) {
       setFormError(extractApiErrorMessage(err, "Google Sign-In failed. Please try again."));
     }
@@ -152,14 +141,10 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
     }
     setFormError("");
     try {
-      const tokens = await passwordLogin.mutateAsync({
+      await passwordLogin.mutateAsync({
         identifier: identifier.trim(),
         password: loginPassword,
       });
-      if (tokens.needs_mobile_number) {
-        setGoogleName(tokens.full_name || "");
-        setView("complete_mobile");
-      }
     } catch (err) {
       setFormError(extractApiErrorMessage(err, "Invalid credentials."));
     }
@@ -189,29 +174,6 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
       });
     } catch (err) {
       setFormError(extractApiErrorMessage(err, "Could not create account."));
-    }
-  };
-
-  const handleCompleteMobile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!/^[6-9]\d{9}$/.test(completeMobile)) {
-      setFormError("Enter a valid 10-digit Indian mobile number.");
-      return;
-    }
-    if (completePassword && completePassword.length < 6) {
-      setFormError("Optional password must be at least 6 characters.");
-      return;
-    }
-    setFormError("");
-    try {
-      await completeOnboarding.mutateAsync({
-        mobile_number: `+91${completeMobile}`,
-        full_name: googleName.trim() || undefined,
-        password: completePassword || undefined,
-      });
-      router.push(signupTargetRoute);
-    } catch (err) {
-      setFormError(extractApiErrorMessage(err, "Could not save mobile number."));
     }
   };
 
@@ -311,88 +273,34 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
               </span>
             )}
             <CardTitle className="text-2xl font-bold">
-              {view === "complete_mobile"
-                ? "One Last Step"
-                : view === "otp"
-                  ? otpStep === "phone"
-                    ? "Sign in with OTP"
-                    : "Enter Verification OTP"
-                  : isCaptain
-                    ? tab === "signin"
-                      ? "Captain Sign In"
-                      : "Join as a Captain"
-                    : tab === "signin"
-                      ? "Welcome to Reisen"
-                      : "Create your account"}
+              {view === "otp"
+                ? otpStep === "phone"
+                  ? "Sign in with OTP"
+                  : "Enter Verification OTP"
+                : isCaptain
+                  ? tab === "signin"
+                    ? "Captain Sign In"
+                    : "Join as a Captain"
+                  : tab === "signin"
+                    ? "Welcome to Reisen"
+                    : "Create your account"}
             </CardTitle>
             <CardDescription className="mt-1">
-              {view === "complete_mobile"
-                ? "Add your 10-digit mobile number once for ride coordination & safety."
-                : view === "otp"
-                  ? otpStep === "phone"
-                    ? "Receive a 1-time verification code on WhatsApp or SMS"
-                    : `Enter the 6-digit code sent to +91 ${otpMobile}`
-                  : tab === "signin"
-                    ? "Sign in once and stay logged in across rides — no repeated OTPs"
-                    : isCaptain
-                      ? "Set up your account once to onboard your bike and start earning"
-                      : "Quick 1-time signup to book bike rides in seconds"}
+              {view === "otp"
+                ? otpStep === "phone"
+                  ? "Receive a 1-time verification code on WhatsApp or SMS"
+                  : `Enter the 6-digit code sent to +91 ${otpMobile}`
+                : tab === "signin"
+                  ? "Sign in once and stay logged in across rides — no repeated OTPs"
+                  : isCaptain
+                    ? "Set up your account once to onboard your bike and start earning"
+                    : "Quick 1-time signup to book bike rides in seconds"}
             </CardDescription>
           </div>
         </CardHeader>
 
         <CardContent className="space-y-4">
-          {view === "complete_mobile" ? (
-            <form onSubmit={handleCompleteMobile} className="space-y-4">
-              {googleName && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
-                  Signed in via Google as <span className="font-semibold">{googleName}</span>
-                </div>
-              )}
-
-              <PhoneInput
-                label="Mobile Number"
-                value={completeMobile}
-                onChange={(val) => {
-                  setCompleteMobile(val);
-                  if (formError) setFormError("");
-                }}
-              />
-
-              <Input
-                label="Optional Password (for email/mobile login anytime)"
-                type="password"
-                placeholder="Min 6 characters (optional)"
-                value={completePassword}
-                onChange={(e) => setCompletePassword(e.target.value)}
-                leftIcon={<Lock className="h-4 w-4" />}
-              />
-
-              {formError && (
-                <p className="text-xs font-medium text-status-error">{formError}</p>
-              )}
-
-              <Button
-                type="submit"
-                size="lg"
-                className="w-full"
-                isLoading={completeOnboarding.isPending}
-                disabled={completeMobile.length !== 10}
-              >
-                Save &amp; Continue
-              </Button>
-
-              {!isCaptain && (
-                <button
-                  type="button"
-                  onClick={() => router.push("/ride")}
-                  className="block w-full text-center text-xs font-medium text-text-muted hover:text-brand-600"
-                >
-                  Skip for now &amp; open Ride Booking
-                </button>
-              )}
-            </form>
-          ) : view === "otp" ? (
+          {view === "otp" ? (
             <div className="space-y-4">
               {otpStep === "phone" ? (
                 <form onSubmit={handleRequestOTP} className="space-y-4">
@@ -660,7 +568,6 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
                 <div className="flex-grow border-t border-surface-border" />
               </div>
 
-              {/* Continue with Google cleanly below Login / Sign Up */}
               <GoogleSignInButton
                 clientId={effectiveGoogleClientId}
                 providersLoading={providersQuery.isLoading}

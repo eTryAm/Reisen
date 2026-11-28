@@ -49,7 +49,7 @@ from app.schemas.auth import (
     TokenResponse,
     clean_indian_mobile,
 )
-from app.services.google_auth_service import verify_google_id_token
+from app.services.google_auth_service import verify_google_access_token, verify_google_id_token
 from app.services.otp_service import get_sms_provider
 
 router = APIRouter()
@@ -435,7 +435,10 @@ async def _login_or_signup_with_google(
     expected_user_type: UserType,
     db: AsyncSession,
 ) -> TokenResponse:
-    identity = await verify_google_id_token(payload.id_token)
+    if payload.id_token:
+        identity = await verify_google_id_token(payload.id_token)
+    else:
+        identity = await verify_google_access_token(payload.access_token or "")
 
     user = (
         await db.execute(

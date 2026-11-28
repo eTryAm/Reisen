@@ -141,6 +141,7 @@ class CaptainActiveRideResponse(BaseModel):
     pickup_zone_name: Optional[str] = None
     destination_zone_name: Optional[str] = None
     passenger_masked_name: str
+    passenger_mobile_number: Optional[str] = None
     passenger_rating: float = 0.0
     pickup_address: Optional[str] = None
     pickup_latitude: float

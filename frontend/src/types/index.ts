@@ -335,6 +335,7 @@ export interface CaptainActiveRide {
   pickup_zone_name?: string | null;
   destination_zone_name?: string | null;
   passenger_masked_name: string;
+  passenger_mobile_number?: string | null;
   passenger_rating?: number | null;
   pickup_address: string;
   pickup_latitude: number;
