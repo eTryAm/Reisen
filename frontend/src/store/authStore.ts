@@ -40,8 +40,9 @@ export const useAuthStore = create<AuthState>()(
       },
 
       checkAuth: () => {
-        const token = apiClient.getAccessToken();
-        return !!token;
+        const accessToken = apiClient.getAccessToken();
+        const refreshToken = apiClient.getRefreshToken();
+        return Boolean(accessToken || refreshToken);
       },
     }),
     {

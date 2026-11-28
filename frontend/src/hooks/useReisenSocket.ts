@@ -1,9 +1,8 @@
 "use client";
 
 import * as React from "react";
-import axios from "axios";
 import { useQueryClient } from "@tanstack/react-query";
-import { apiClient, getApiBaseUrl, getWsBaseUrl } from "@/lib/api-client";
+import { apiClient, getWsBaseUrl } from "@/lib/api-client";
 import { ActiveRideRequest, CaptainActiveRide } from "@/types";
 
 export interface ReisenSocketEvent {
@@ -95,21 +94,12 @@ export function useReisenSocket({
     };
 
     const tryRefreshToken = async (): Promise<boolean> => {
-      const refreshToken = apiClient.getRefreshToken();
-      if (!refreshToken) return false;
       try {
-        const { data } = await axios.post<{ access_token: string }>(
-          `${getApiBaseUrl()}/api/v1/auth/refresh`,
-          { refresh_token: refreshToken }
-        );
-        if (data?.access_token) {
-          apiClient.setAccessToken(data.access_token);
-          return true;
-        }
+        await apiClient.refreshSession();
+        return true;
       } catch {
-        // Refresh failed
+        return false;
       }
-      return false;
     };
 
     const connect = () => {

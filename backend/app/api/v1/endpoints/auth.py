@@ -1,11 +1,14 @@
 """
 Authentication endpoints:
-- Passenger & Captain mobile OTP request/verify
+- Provider discovery (/providers)
+- Passenger & Captain password signup/login, Continue with Google, and optional mobile OTP
 - Admin email + password login
-- Token refresh & logout
+- Onboarding profile completion (1-time mobile link & optional password setup)
+- Sliding token refresh, logout, and /me
 """
 
 from datetime import datetime, timezone
+from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -24,6 +27,7 @@ from app.core.security import (
     decode_token,
     generate_otp,
     hash_otp,
+    hash_password,
     verify_otp,
     verify_password,
 )
@@ -32,16 +36,147 @@ from app.models.passenger import Passenger
 from app.models.user import Role, User, UserProfile, UserRole, UserType
 from app.schemas.auth import (
     AdminLogin,
+    AuthProvidersResponse,
+    CompleteOnboardingRequest,
+    GoogleAuthRequest,
     OTPRequest,
     OTPResponse,
     OTPVerify,
+    PasswordLoginRequest,
+    PasswordRegisterRequest,
     RefreshTokenRequest,
+    SetPasswordRequest,
     TokenResponse,
+    clean_indian_mobile,
 )
+from app.services.google_auth_service import verify_google_id_token
 from app.services.otp_service import get_sms_provider
 
 router = APIRouter()
 settings = get_settings()
+
+
+def _user_type_value(user: User) -> str:
+    return user.user_type.value if hasattr(user.user_type, "value") else str(user.user_type)
+
+
+def _assert_portal_and_active(user: User, expected_user_type: UserType) -> None:
+    actual = _user_type_value(user)
+    if actual != expected_user_type.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"This account is registered as a {actual}. Please sign in via the {actual} portal.",
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is deactivated",
+        )
+
+
+async def _ensure_profile_and_role_entities(
+    user: User,
+    role: UserType,
+    db: AsyncSession,
+    full_name: Optional[str] = None,
+    profile_photo_url: Optional[str] = None,
+) -> UserProfile:
+    profile = (
+        await db.execute(select(UserProfile).where(UserProfile.user_id == user.id))
+    ).scalar_one_or_none()
+    if profile is None:
+        profile = UserProfile(
+            user_id=user.id,
+            full_name=full_name,
+            profile_photo_url=profile_photo_url,
+        )
+        db.add(profile)
+    else:
+        if full_name and not profile.full_name:
+            profile.full_name = full_name
+        if profile_photo_url and not profile.profile_photo_url:
+            profile.profile_photo_url = profile_photo_url
+
+    if role == UserType.passenger:
+        p_res = await db.execute(select(Passenger).where(Passenger.user_id == user.id))
+        if p_res.scalar_one_or_none() is None:
+            db.add(Passenger(user_id=user.id))
+    elif role == UserType.captain:
+        c_res = await db.execute(select(Captain).where(Captain.user_id == user.id))
+        if c_res.scalar_one_or_none() is None:
+            db.add(Captain(user_id=user.id))
+
+    return profile
+
+
+async def _issue_token_response(
+    user: User,
+    db: AsyncSession,
+    profile: Optional[UserProfile] = None,
+) -> TokenResponse:
+    user.last_login_at = datetime.now(timezone.utc)
+    await db.flush()
+
+    if profile is None:
+        profile = (
+            await db.execute(select(UserProfile).where(UserProfile.user_id == user.id))
+        ).scalar_one_or_none()
+
+    utype = _user_type_value(user)
+    access_token = create_access_token(
+        subject=str(user.id),
+        extra_claims={"user_type": utype},
+    )
+    refresh_token = create_refresh_token(subject=str(user.id))
+
+    return TokenResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        user_type=utype,
+        user_id=str(user.id),
+        needs_mobile_number=not bool(user.mobile_number),
+        has_password=bool(user.hashed_password),
+        full_name=profile.full_name if profile else None,
+        profile_photo_url=profile.profile_photo_url if profile else None,
+    )
+
+
+async def _build_me_payload(user: User, db: AsyncSession) -> dict:
+    profile = (
+        await db.execute(select(UserProfile).where(UserProfile.user_id == user.id))
+    ).scalar_one_or_none()
+    role_rows = (
+        await db.execute(
+            select(Role.name, UserRole.city_id)
+            .join(UserRole, UserRole.role_id == Role.id)
+            .where(UserRole.user_id == user.id)
+        )
+    ).all()
+    perms = sorted(await get_user_permissions(user.id, db))
+    accessible_cities = await get_accessible_city_ids(user.id, db)
+
+    return {
+        "id": str(user.id),
+        "mobile_number": user.mobile_number,
+        "email": user.email,
+        "full_name": profile.full_name if profile else None,
+        "profile_photo_url": profile.profile_photo_url if profile else None,
+        "user_type": _user_type_value(user),
+        "auth_provider": user.auth_provider,
+        "has_password": bool(user.hashed_password),
+        "has_google": bool(user.google_sub),
+        "needs_mobile_number": not bool(user.mobile_number),
+        "is_active": user.is_active,
+        "is_verified": user.is_verified,
+        "roles": [
+            {"name": rname, "city_id": str(cid) if cid else None}
+            for rname, cid in role_rows
+        ],
+        "permissions": perms,
+        "accessible_city_ids": [str(cid) for cid in accessible_cities]
+        if accessible_cities is not None
+        else None,
+    }
 
 
 async def _issue_otp(mobile_number: str, scope: str, redis: aioredis.Redis) -> OTPResponse:
@@ -116,64 +251,309 @@ async def _verify_otp_and_login(
 
     await redis.delete(otp_key, attempts_key)
 
-    result = await db.execute(
-        select(User).where(User.mobile_number == mobile_number, User.deleted_at.is_(None))
-    )
-    user = result.scalar_one_or_none()
+    user = (
+        await db.execute(
+            select(User).where(User.mobile_number == mobile_number, User.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
 
     if user is None:
         user = User(
             mobile_number=mobile_number,
+            auth_provider="mobile_otp",
             user_type=expected_user_type,
             is_active=True,
             is_verified=True,
-            last_login_at=datetime.now(timezone.utc),
         )
         db.add(user)
         await db.flush()
-
-        db.add(UserProfile(user_id=user.id))
-        if expected_user_type == UserType.passenger:
-            db.add(Passenger(user_id=user.id))
-        elif expected_user_type == UserType.captain:
-            db.add(Captain(user_id=user.id))
     else:
-        if user.user_type != expected_user_type:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Mobile number is registered as {user.user_type}",
-            )
-        if not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Account is deactivated",
-            )
+        _assert_portal_and_active(user, expected_user_type)
         user.is_verified = True
-        user.last_login_at = datetime.now(timezone.utc)
 
-        if expected_user_type == UserType.passenger:
-            p_res = await db.execute(select(Passenger).where(Passenger.user_id == user.id))
-            if p_res.scalar_one_or_none() is None:
-                db.add(Passenger(user_id=user.id))
-        elif expected_user_type == UserType.captain:
-            c_res = await db.execute(select(Captain).where(Captain.user_id == user.id))
-            if c_res.scalar_one_or_none() is None:
-                db.add(Captain(user_id=user.id))
+    profile = await _ensure_profile_and_role_entities(user, expected_user_type, db)
+    return await _issue_token_response(user, db, profile=profile)
 
+
+async def _register_with_password(
+    payload: PasswordRegisterRequest,
+    expected_user_type: UserType,
+    request: Request,
+    db: AsyncSession,
+    redis: aioredis.Redis,
+) -> TokenResponse:
+    client_ip = request.client.host if request.client else "unknown"
+    rate_key = f"register_rate:{client_ip}"
+    reg_count = int(await redis.get(rate_key) or 0)
+    if reg_count >= 25:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many signup attempts. Please wait and try again.",
+        )
+
+    if payload.mobile_number:
+        existing_mobile = (
+            await db.execute(
+                select(User).where(
+                    User.mobile_number == payload.mobile_number,
+                    User.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_mobile is not None:
+            actual = _user_type_value(existing_mobile)
+            if actual != expected_user_type.value:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"This mobile number is registered as a {actual}. Please use the {actual} portal.",
+                )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this mobile number already exists. Please sign in instead.",
+            )
+
+    if payload.email:
+        existing_email = (
+            await db.execute(
+                select(User).where(
+                    func.lower(User.email) == payload.email,
+                    User.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_email is not None:
+            actual = _user_type_value(existing_email)
+            if actual != expected_user_type.value:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"This email is registered as a {actual}. Please use the {actual} portal.",
+                )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this email already exists. Please sign in instead.",
+            )
+
+    pipe = redis.pipeline()
+    pipe.incr(rate_key)
+    pipe.expire(rate_key, 3600)
+    await pipe.execute()
+
+    user = User(
+        mobile_number=payload.mobile_number,
+        email=payload.email,
+        hashed_password=hash_password(payload.password),
+        auth_provider="password",
+        user_type=expected_user_type,
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(user)
     await db.flush()
 
-    access_token = create_access_token(
-        subject=str(user.id),
-        extra_claims={"user_type": user.user_type.value if hasattr(user.user_type, "value") else str(user.user_type)},
+    profile = await _ensure_profile_and_role_entities(
+        user,
+        expected_user_type,
+        db,
+        full_name=payload.full_name,
     )
-    refresh_token = create_refresh_token(subject=str(user.id))
+    return await _issue_token_response(user, db, profile=profile)
 
-    return TokenResponse(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        user_type=user.user_type.value if hasattr(user.user_type, "value") else str(user.user_type),
-        user_id=str(user.id),
+
+async def _login_with_password(
+    payload: PasswordLoginRequest,
+    expected_user_type: UserType,
+    request: Request,
+    db: AsyncSession,
+    redis: aioredis.Redis,
+) -> TokenResponse:
+    raw_ident = payload.identifier.strip()
+    if "@" in raw_ident:
+        lookup_kind = "email"
+        ident_value = raw_ident.lower()
+    else:
+        lookup_kind = "mobile"
+        try:
+            ident_value = clean_indian_mobile(raw_ident)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Enter a valid 10-digit Indian mobile number or email address.",
+            ) from exc
+
+    client_ip = request.client.host if request.client else "unknown"
+    fail_key = f"login_fail:{expected_user_type.value}:{ident_value}:{client_ip}"
+    fails = int(await redis.get(fail_key) or 0)
+    if fails >= 10:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts. Please wait 15 minutes and try again.",
+        )
+
+    stmt = select(User).where(User.deleted_at.is_(None))
+    if lookup_kind == "email":
+        stmt = stmt.where(func.lower(User.email) == ident_value)
+    else:
+        stmt = stmt.where(User.mobile_number == ident_value)
+
+    user = (await db.execute(stmt)).scalar_one_or_none()
+    if user is None:
+        await redis.incr(fail_key)
+        await redis.expire(fail_key, 900)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid mobile/email or password.",
+        )
+
+    _assert_portal_and_active(user, expected_user_type)
+
+    if not user.hashed_password:
+        if user.google_sub:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This account uses Continue with Google. Sign in with Google above or set a password in your Profile.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No password is set on this account yet. Sign in with Mobile OTP once and set a password in your Profile.",
+        )
+
+    if not verify_password(payload.password, user.hashed_password):
+        await redis.incr(fail_key)
+        await redis.expire(fail_key, 900)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid mobile/email or password.",
+        )
+
+    await redis.delete(fail_key)
+    profile = await _ensure_profile_and_role_entities(user, expected_user_type, db)
+    return await _issue_token_response(user, db, profile=profile)
+
+
+async def _login_or_signup_with_google(
+    payload: GoogleAuthRequest,
+    expected_user_type: UserType,
+    db: AsyncSession,
+) -> TokenResponse:
+    identity = await verify_google_id_token(payload.id_token)
+
+    user = (
+        await db.execute(
+            select(User).where(User.google_sub == identity.sub, User.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+
+    if user is None:
+        user = (
+            await db.execute(
+                select(User).where(
+                    func.lower(User.email) == identity.email,
+                    User.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+
+    if user is None:
+        user = User(
+            mobile_number=None,
+            email=identity.email,
+            google_sub=identity.sub,
+            auth_provider="google",
+            user_type=expected_user_type,
+            is_active=True,
+            is_verified=True,
+        )
+        db.add(user)
+        await db.flush()
+    else:
+        _assert_portal_and_active(user, expected_user_type)
+        if not user.google_sub:
+            user.google_sub = identity.sub
+        user.is_verified = True
+
+    profile = await _ensure_profile_and_role_entities(
+        user,
+        expected_user_type,
+        db,
+        full_name=identity.full_name,
+        profile_photo_url=identity.picture_url,
     )
+    return await _issue_token_response(user, db, profile=profile)
+
+
+@router.get("/providers", response_model=AuthProvidersResponse)
+async def get_auth_providers():
+    """Return enabled authentication methods and public Google Client ID for UI discovery."""
+    client_ids = settings.google_client_ids
+    otp_provider = settings.effective_otp_provider
+    return AuthProvidersResponse(
+        google_enabled=bool(client_ids),
+        google_client_id=client_ids[0] if client_ids else None,
+        otp_enabled=otp_provider != "disabled",
+        password_enabled=True,
+    )
+
+
+@router.post("/passenger/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+async def passenger_register(
+    payload: PasswordRegisterRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Create a passenger account once with name, mobile/email, and password."""
+    return await _register_with_password(payload, UserType.passenger, request, db, redis)
+
+
+@router.post("/passenger/login", response_model=TokenResponse)
+async def passenger_login(
+    payload: PasswordLoginRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Authenticate a passenger with mobile/email + password (no OTP required)."""
+    return await _login_with_password(payload, UserType.passenger, request, db, redis)
+
+
+@router.post("/passenger/google", response_model=TokenResponse)
+async def passenger_google_auth(
+    payload: GoogleAuthRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Sign in or create a passenger account using a verified Google ID token."""
+    return await _login_or_signup_with_google(payload, UserType.passenger, db)
+
+
+@router.post("/captain/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+async def captain_register(
+    payload: PasswordRegisterRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Create a captain account once with name, mobile/email, and password."""
+    return await _register_with_password(payload, UserType.captain, request, db, redis)
+
+
+@router.post("/captain/login", response_model=TokenResponse)
+async def captain_login(
+    payload: PasswordLoginRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Authenticate a captain with mobile/email + password (no OTP required)."""
+    return await _login_with_password(payload, UserType.captain, request, db, redis)
+
+
+@router.post("/captain/google", response_model=TokenResponse)
+async def captain_google_auth(
+    payload: GoogleAuthRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Sign in or create a captain account using a verified Google ID token."""
+    return await _login_or_signup_with_google(payload, UserType.captain, db)
 
 
 @router.post("/passenger/request-otp", response_model=OTPResponse)
@@ -258,21 +638,7 @@ async def admin_login(
         )
 
     await redis.delete(fail_key)
-    user.last_login_at = datetime.now(timezone.utc)
-    await db.flush()
-
-    access_token = create_access_token(
-        subject=str(user.id),
-        extra_claims={"user_type": UserType.admin.value},
-    )
-    refresh_token = create_refresh_token(subject=str(user.id))
-
-    return TokenResponse(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        user_type=UserType.admin.value,
-        user_id=str(user.id),
-    )
+    return await _issue_token_response(user, db)
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -281,7 +647,7 @@ async def refresh_access_token(
     db: AsyncSession = Depends(get_db),
     redis: aioredis.Redis = Depends(get_redis),
 ):
-    """Exchange a valid refresh token for a new access token."""
+    """Exchange a valid refresh token for a fresh access token and extended sliding refresh token."""
     try:
         claims = decode_token(payload.refresh_token)
         if claims.get("type") != "refresh":
@@ -303,15 +669,7 @@ async def refresh_access_token(
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
 
-    user_type_str = user.user_type.value if hasattr(user.user_type, "value") else str(user.user_type)
-    new_access = create_access_token(subject=str(user.id), extra_claims={"user_type": user_type_str})
-
-    return TokenResponse(
-        access_token=new_access,
-        refresh_token=payload.refresh_token,
-        user_type=user_type_str,
-        user_id=str(user.id),
-    )
+    return await _issue_token_response(user, db)
 
 
 @router.post("/logout")
@@ -339,38 +697,66 @@ async def get_authenticated_user(
     db: AsyncSession = Depends(get_db),
 ):
     """Return authenticated user details, roles, permissions, and accessible city IDs."""
+    return await _build_me_payload(current_user, db)
+
+
+@router.post("/me/complete-onboarding")
+async def complete_user_onboarding(
+    payload: CompleteOnboardingRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save 1-time mobile number (and optional name/password) after Google or minimal signup."""
+    taken = (
+        await db.execute(
+            select(User).where(
+                User.mobile_number == payload.mobile_number,
+                User.id != current_user.id,
+                User.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if taken is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This mobile number is already linked to another Reisen account.",
+        )
+
+    current_user.mobile_number = payload.mobile_number
+    current_user.is_verified = True
+
+    if payload.password and not current_user.hashed_password:
+        current_user.hashed_password = hash_password(payload.password)
+
     profile = (
         await db.execute(select(UserProfile).where(UserProfile.user_id == current_user.id))
     ).scalar_one_or_none()
-    role_rows = (
-        await db.execute(
-            select(Role.name, UserRole.city_id)
-            .join(UserRole, UserRole.role_id == Role.id)
-            .where(UserRole.user_id == current_user.id)
-        )
-    ).all()
-    perms = sorted(await get_user_permissions(current_user.id, db))
-    accessible_cities = await get_accessible_city_ids(current_user.id, db)
+    if profile is None:
+        profile = UserProfile(user_id=current_user.id)
+        db.add(profile)
+    if payload.full_name and payload.full_name.strip():
+        profile.full_name = payload.full_name.strip()
 
-    utype = (
-        current_user.user_type.value
-        if hasattr(current_user.user_type, "value")
-        else str(current_user.user_type)
-    )
-    return {
-        "id": str(current_user.id),
-        "mobile_number": current_user.mobile_number,
-        "email": current_user.email,
-        "full_name": profile.full_name if profile else None,
-        "user_type": utype,
-        "is_active": current_user.is_active,
-        "is_verified": current_user.is_verified,
-        "roles": [
-            {"name": rname, "city_id": str(cid) if cid else None}
-            for rname, cid in role_rows
-        ],
-        "permissions": perms,
-        "accessible_city_ids": [str(cid) for cid in accessible_cities]
-        if accessible_cities is not None
-        else None,
-    }
+    await db.flush()
+    return await _build_me_payload(current_user, db)
+
+
+@router.post("/me/password")
+async def set_or_change_password(
+    payload: SetPasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Allow an authenticated user (OTP/Google or password) to set or change their password."""
+    if current_user.hashed_password:
+        if not payload.current_password or not verify_password(
+            payload.current_password, current_user.hashed_password
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Current password is incorrect.",
+            )
+
+    current_user.hashed_password = hash_password(payload.new_password)
+    await db.flush()
+    return {"message": "Password saved. You can sign in directly with your password anytime."}

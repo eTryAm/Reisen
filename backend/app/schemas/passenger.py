@@ -28,7 +28,7 @@ class PassengerResponse(BaseModel):
 
 
 class PassengerDetailResponse(PassengerResponse):
-    mobile_number: str
+    mobile_number: Optional[str] = None
     email: Optional[str] = None
     full_name: Optional[str] = None
     gender: Optional[str] = None

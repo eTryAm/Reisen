@@ -3,8 +3,8 @@
  *
  * Features:
  * - Automatically attaches Authorization header from stored access token
- * - Handles 401 responses by attempting token refresh
- * - Consistent error handling
+ * - Deduplicates sliding refresh-token exchanges on 401 or proactive startup restore
+ * - Cold-start resilient: never wipes refresh tokens on transient network/5xx wakeups
  * - Type-safe request/response
  */
 
@@ -50,9 +50,35 @@ function isAuthEndpoint(url?: string): boolean {
     url.includes("/auth/admin/login") ||
     url.includes("/auth/passenger/") ||
     url.includes("/auth/captain/") ||
+    url.includes("/auth/providers") ||
     url.includes("/auth/refresh") ||
     url.includes("/auth/logout")
   );
+}
+
+function isJwtExpiringSoon(token: string, skewSeconds = 30): boolean {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return true;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const decoded = JSON.parse(atob(padded)) as { exp?: number };
+    if (!decoded.exp) return false;
+    return Date.now() / 1000 >= decoded.exp - skewSeconds;
+  } catch {
+    return true;
+  }
+}
+
+function isInvalidSessionError(err: unknown): boolean {
+  if (err instanceof Error && err.message === "No refresh token") {
+    return true;
+  }
+  if (axios.isAxiosError(err)) {
+    const status = err.response?.status;
+    return status === 401 || status === 403;
+  }
+  return false;
 }
 
 function getLoginRedirectPath(): string {
@@ -73,11 +99,7 @@ interface RetryableRequestConfig extends InternalAxiosRequestConfig {
 
 class ApiClient {
   private client: AxiosInstance;
-  private isRefreshing = false;
-  private failedQueue: Array<{
-    resolve: (token: string) => void;
-    reject: (err: unknown) => void;
-  }> = [];
+  private refreshPromise: Promise<string> | null = null;
 
   constructor() {
     this.client = axios.create({
@@ -99,7 +121,7 @@ class ApiClient {
       return config;
     });
 
-    // Response: handle 401
+    // Response: handle 401 with deduplicated refresh
     this.client.interceptors.response.use(
       (response) => response,
       async (error: AxiosError) => {
@@ -113,43 +135,21 @@ class ApiClient {
         ) {
           original._retry = true;
 
-          if (this.isRefreshing) {
-            return new Promise((resolve, reject) => {
-              this.failedQueue.push({ resolve, reject });
-            }).then((token) => {
-              original.headers.Authorization = `Bearer ${token}`;
-              return this.client(original);
-            });
-          }
-
-          this.isRefreshing = true;
-
           try {
-            const refreshToken = this.getRefreshToken();
-            if (!refreshToken) throw new Error("No refresh token");
-
-            const { data } = await axios.post<{ access_token: string }>(
-              `${getApiBaseUrl()}/api/v1/auth/refresh`,
-              { refresh_token: refreshToken },
-              { timeout: 45000 }
-            );
-
-            this.setAccessToken(data.access_token);
-            this.processQueue(null, data.access_token);
-            original.headers.Authorization = `Bearer ${data.access_token}`;
+            const accessToken = await this.refreshSession();
+            original.headers.Authorization = `Bearer ${accessToken}`;
             return this.client(original);
-          } catch (err) {
-            this.processQueue(err, null);
-            this.clearTokens();
-            if (typeof window !== "undefined") {
-              const target = getLoginRedirectPath();
-              if (!window.location.pathname.startsWith("/auth/")) {
-                window.location.href = target;
+          } catch (refreshErr) {
+            if (isInvalidSessionError(refreshErr)) {
+              this.clearTokens();
+              if (typeof window !== "undefined") {
+                const target = getLoginRedirectPath();
+                if (!window.location.pathname.startsWith("/auth/")) {
+                  window.location.href = target;
+                }
               }
             }
             return Promise.reject(error);
-          } finally {
-            this.isRefreshing = false;
           }
         }
 
@@ -158,15 +158,61 @@ class ApiClient {
     );
   }
 
-  private processQueue(error: unknown, token: string | null) {
-    this.failedQueue.forEach(({ resolve, reject }) => {
-      if (error) reject(error);
-      else resolve(token!);
-    });
-    this.failedQueue = [];
-  }
+  refreshSession = async (): Promise<string> => {
+    if (this.refreshPromise) {
+      return this.refreshPromise;
+    }
 
-  // Token management (localStorage — upgrade to httpOnly cookies in production)
+    this.refreshPromise = (async () => {
+      const refreshToken = this.getRefreshToken();
+      if (!refreshToken) {
+        throw new Error("No refresh token");
+      }
+      const { data } = await axios.post<AuthTokens>(
+        `${getApiBaseUrl()}/api/v1/auth/refresh`,
+        { refresh_token: refreshToken },
+        { timeout: 45000 }
+      );
+      this.setAccessToken(data.access_token);
+      if (data.refresh_token) {
+        this.setRefreshToken(data.refresh_token);
+      }
+      if (typeof window !== "undefined") {
+        if (data.user_type) localStorage.setItem("user_type", data.user_type);
+        if (data.user_id) localStorage.setItem("user_id", data.user_id);
+      }
+      return data.access_token;
+    })();
+
+    try {
+      return await this.refreshPromise;
+    } finally {
+      this.refreshPromise = null;
+    }
+  };
+
+  ensureValidSession = async (): Promise<boolean> => {
+    const accessToken = this.getAccessToken();
+    if (accessToken && !isJwtExpiringSoon(accessToken)) {
+      return true;
+    }
+    const refreshToken = this.getRefreshToken();
+    if (!refreshToken) {
+      return false;
+    }
+    try {
+      await this.refreshSession();
+      return true;
+    } catch (err) {
+      if (isInvalidSessionError(err)) {
+        this.clearTokens();
+        return false;
+      }
+      // Keep session alive on transient Render cold starts / network blips
+      return Boolean(this.getRefreshToken());
+    }
+  };
+
   getAccessToken = () =>
     typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
   getRefreshToken = () =>

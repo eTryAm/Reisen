@@ -28,10 +28,14 @@ class Settings(BaseSettings):
     # Security & Cookies
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 90
     COOKIE_SECURE: Optional[bool] = None
     COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
+
+    # Google Sign-In (OAuth 2.0 / Google Identity Services)
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CERTS_URL: str = "https://www.googleapis.com/oauth2/v3/certs"
 
     # Database
     DATABASE_URL: str         # async (asyncpg)
@@ -123,6 +127,15 @@ class Settings(BaseSettings):
         if self.COOKIE_SECURE is not None:
             return self.COOKIE_SECURE
         return self.is_production
+
+    @property
+    def google_client_ids(self) -> List[str]:
+        ids: List[str] = []
+        for raw in (self.GOOGLE_CLIENT_ID or "").split(","):
+            cleaned = raw.strip().strip('"').strip("'")
+            if cleaned and not _is_placeholder_secret(cleaned):
+                ids.append(cleaned)
+        return ids
 
     @property
     def is_development(self) -> bool:

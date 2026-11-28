@@ -2,9 +2,13 @@ export type UserType = "passenger" | "captain" | "admin";
 
 export interface User {
   id: string;
-  mobile_number: string;
+  mobile_number?: string | null;
   email?: string | null;
   full_name?: string | null;
+  profile_photo_url?: string | null;
+  needs_mobile_number?: boolean;
+  has_password?: boolean;
+  has_google?: boolean;
   user_type: UserType;
   is_active: boolean;
   is_verified: boolean;
@@ -32,7 +36,7 @@ export interface EmergencyContact {
 export interface PassengerProfile {
   id: string;
   user_id: string;
-  mobile_number: string;
+  mobile_number?: string | null;
   email?: string | null;
   full_name?: string | null;
   gender?: string | null;

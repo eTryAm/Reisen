@@ -57,5 +57,5 @@ services:
         value: admin@youthempowerment.in
       - key: BOOTSTRAP_ADMIN_PASSWORD
         sync: false
-      - key: BOOTSTRAP_ADMIN_TOTP_SECRET
-        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false # Google OAuth 2.0 Web Client ID for Continue with Google

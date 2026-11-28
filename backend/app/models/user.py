@@ -31,9 +31,11 @@ class UserType(str, enum.Enum):
 class User(Base, UUIDMixin, TimestampMixin, SoftDeleteMixin):
     __tablename__ = "users"
 
-    mobile_number: Mapped[str] = mapped_column(String(15), unique=True, nullable=False, index=True)
+    mobile_number: Mapped[Optional[str]] = mapped_column(String(15), unique=True, nullable=True, index=True)
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, unique=True, index=True)
-    hashed_password: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)  # only admins
+    hashed_password: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)  # admins + password accounts
+    google_sub: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, unique=True, index=True)
+    auth_provider: Mapped[str] = mapped_column(String(32), default="mobile_otp", server_default="mobile_otp", nullable=False)
     totp_secret: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)       # admin MFA TOTP secret
     user_type: Mapped[str] = mapped_column(
         SAEnum(UserType, name="user_type_enum", create_type=True),

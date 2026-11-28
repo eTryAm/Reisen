@@ -6,18 +6,29 @@ import { apiClient } from "@/lib/api-client";
 import { useAuthStore } from "@/store/authStore";
 import {
   AdminLoginPayload,
+  AuthProvidersResponse,
   AuthTokens,
+  CompleteOnboardingPayload,
+  GoogleAuthPayload,
   OTPRequestPayload,
   OTPVerifyPayload,
+  PasswordLoginPayload,
+  PasswordRegisterPayload,
+  SetPasswordPayload,
 } from "@/types/auth";
 import { toast } from "@/components/ui/Toast";
 import { extractApiErrorMessage } from "./useGeography";
 
 export interface AuthenticatedMe {
   id: string;
-  mobile_number: string;
+  mobile_number?: string | null;
   email?: string | null;
   full_name?: string | null;
+  profile_photo_url?: string | null;
+  auth_provider?: string;
+  has_password?: boolean;
+  has_google?: boolean;
+  needs_mobile_number?: boolean;
   user_type: "passenger" | "captain" | "admin";
   is_active: boolean;
   is_verified: boolean;
@@ -30,9 +41,133 @@ export function useCurrentUser(enabled = true) {
   return useQuery({
     queryKey: ["auth", "me"],
     queryFn: () => apiClient.get<AuthenticatedMe>("/auth/me"),
-    enabled: enabled && Boolean(apiClient.getAccessToken()),
+    enabled: enabled && Boolean(apiClient.getAccessToken() || apiClient.getRefreshToken()),
     retry: false,
     staleTime: 60 * 1000,
+  });
+}
+
+export function useAuthProviders() {
+  return useQuery({
+    queryKey: ["auth", "providers"],
+    queryFn: () => apiClient.get<AuthProvidersResponse>("/auth/providers"),
+    staleTime: 5 * 60 * 1000,
+    retry: 1,
+  });
+}
+
+export function usePasswordRegister(role: "passenger" | "captain" = "passenger") {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const setTokens = useAuthStore((s) => s.setTokens);
+
+  return useMutation({
+    mutationFn: (payload: PasswordRegisterPayload) =>
+      apiClient.post<AuthTokens>(`/auth/${role}/register`, payload),
+    onSuccess: (data) => {
+      setTokens(data);
+      queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
+      toast.success("Account created! Welcome to Reisen.");
+      router.push(role === "captain" ? "/captain/profile" : "/ride");
+    },
+    onError: (err) => {
+      toast.error(
+        "Sign up failed",
+        extractApiErrorMessage(err, "Could not create your account. Please check your details.")
+      );
+    },
+  });
+}
+
+export function usePasswordLogin(role: "passenger" | "captain" = "passenger") {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const setTokens = useAuthStore((s) => s.setTokens);
+
+  return useMutation({
+    mutationFn: (payload: PasswordLoginPayload) =>
+      apiClient.post<AuthTokens>(`/auth/${role}/login`, payload),
+    onSuccess: (data) => {
+      setTokens(data);
+      queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
+      toast.success("Welcome back to Reisen!");
+      if (!data.needs_mobile_number) {
+        router.push(role === "captain" ? "/captain" : "/ride");
+      }
+    },
+    onError: (err) => {
+      toast.error(
+        "Sign in failed",
+        extractApiErrorMessage(err, "Invalid mobile/email or password.")
+      );
+    },
+  });
+}
+
+export function useGoogleAuth(role: "passenger" | "captain" = "passenger") {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const setTokens = useAuthStore((s) => s.setTokens);
+
+  return useMutation({
+    mutationFn: (payload: GoogleAuthPayload) =>
+      apiClient.post<AuthTokens>(`/auth/${role}/google`, payload),
+    onSuccess: (data) => {
+      setTokens(data);
+      queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
+      toast.success(
+        data.needs_mobile_number ? "Google account connected!" : "Signed in with Google"
+      );
+      if (!data.needs_mobile_number) {
+        router.push(role === "captain" ? "/captain" : "/ride");
+      }
+    },
+    onError: (err) => {
+      toast.error(
+        "Google Sign-In failed",
+        extractApiErrorMessage(err, "Unable to sign in with Google. Please try again.")
+      );
+    },
+  });
+}
+
+export function useCompleteOnboarding() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: CompleteOnboardingPayload) =>
+      apiClient.post<AuthenticatedMe>("/auth/me/complete-onboarding", payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
+      queryClient.invalidateQueries({ queryKey: ["passenger", "profile"] });
+      queryClient.invalidateQueries({ queryKey: ["captain", "profile"] });
+      toast.success("Mobile number saved!");
+    },
+    onError: (err) => {
+      toast.error(
+        "Could not save mobile number",
+        extractApiErrorMessage(err, "Please check the 10-digit mobile number.")
+      );
+    },
+  });
+}
+
+export function useSetPassword() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: SetPasswordPayload) =>
+      apiClient.post<{ message: string }>("/auth/me/password", payload),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
+      toast.success("Password updated", data.message);
+    },
+    onError: (err) => {
+      toast.error(
+        "Could not save password",
+        extractApiErrorMessage(err, "Please check your current and new passwords.")
+      );
+    },
   });
 }
 

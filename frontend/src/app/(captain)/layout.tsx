@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { CaptainStatusIndicator } from "@/components/shared/CaptainStatusIndicator";
 import { NotificationBell } from "@/components/shared/NotificationBell";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
+import { apiClient } from "@/lib/api-client";
 import { useLogout } from "@/hooks/useAuth";
 import { useAuthStore } from "@/store/authStore";
 import {
@@ -45,22 +46,34 @@ export default function CaptainLayout({
   const logout = useLogout();
   const { userType, checkAuth } = useAuthStore();
   const [mounted, setMounted] = React.useState(false);
+  const [sessionReady, setSessionReady] = React.useState(false);
 
   React.useEffect(() => {
     setMounted(true);
   }, []);
 
   const hasToken = mounted && checkAuth();
-  const isCaptainSession = mounted && hasToken && userType === "captain";
+  const isCaptainSession = mounted && sessionReady && hasToken && userType === "captain";
 
   React.useEffect(() => {
     if (!mounted) return;
-    if (!hasToken || userType !== "captain") {
-      router.replace("/auth/captain");
-    }
-  }, [mounted, hasToken, userType, router]);
+    let active = true;
+    const verify = async () => {
+      const ok = await apiClient.ensureValidSession();
+      if (!active) return;
+      if (!ok || userType !== "captain") {
+        router.replace("/auth/captain");
+      } else {
+        setSessionReady(true);
+      }
+    };
+    void verify();
+    return () => {
+      active = false;
+    };
+  }, [mounted, userType, router]);
 
-  const profileQuery = useCaptainProfile();
+  const profileQuery = useCaptainProfile(isCaptainSession);
   const toggleAvailability = useToggleCaptainAvailability();
 
   useReisenSocket({ enabled: isCaptainSession && pathname !== "/captain" });

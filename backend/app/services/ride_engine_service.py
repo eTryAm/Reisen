@@ -184,6 +184,8 @@ async def build_captain_detail(
     online_block_reason: Optional[str] = None
     if cap_status != CaptainStatus.approved.value:
         online_block_reason = f"Account status is '{cap_status}'. Admin approval is required before going online."
+    elif not user or not user.mobile_number:
+        online_block_reason = "Add your 10-digit mobile number in your Profile before going online."
     elif captain.city_id is None or city_row is None:
         online_block_reason = "Select an active operating city in your profile before going online."
     elif not (city_row.is_active and city_row.is_operationally_authorized):

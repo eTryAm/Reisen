@@ -106,3 +106,228 @@ async def test_passenger_emergency_contact_roundtrip(client, test_db: AsyncSessi
     assert list_res.status_code == 200
     assert len(list_res.json()) == 1
     assert list_res.json()[0]["relationship"] == "Sister"
+
+
+@pytest.mark.asyncio
+async def test_password_register_login_refresh_and_cross_portal_isolation(client):
+    providers_res = await client.get("/api/v1/auth/providers")
+    assert providers_res.status_code == 200
+    providers = providers_res.json()
+    assert providers["password_enabled"] is True
+
+    # 1. Passenger 1-time account creation (no OTP required)
+    reg_res = await client.post(
+        "/api/v1/auth/passenger/register",
+        json={
+            "full_name": "Aarav Sharma",
+            "mobile_number": "+91 9811100099",
+            "email": "Aarav.Sharma@Example.com",
+            "password": "ReisenUser@2026",
+        },
+    )
+    assert reg_res.status_code == 201, reg_res.text
+    reg_tokens = reg_res.json()
+    assert reg_tokens["user_type"] == "passenger"
+    assert reg_tokens["needs_mobile_number"] is False
+    assert reg_tokens["has_password"] is True
+    assert reg_tokens["full_name"] == "Aarav Sharma"
+
+    # Duplicate mobile or email -> 409
+    dup_res = await client.post(
+        "/api/v1/auth/passenger/register",
+        json={
+            "full_name": "Another Aarav",
+            "mobile_number": "9811100099",
+            "password": "Password@123",
+        },
+    )
+    assert dup_res.status_code == 409
+
+    # Cross-portal conflict (passenger mobile on captain portal -> 403)
+    cross_res = await client.post(
+        "/api/v1/auth/captain/register",
+        json={
+            "full_name": "Aarav Captain",
+            "mobile_number": "9811100099",
+            "password": "Password@123",
+        },
+    )
+    assert cross_res.status_code == 403
+
+    # 2. Password login works with mobile OR email without OTP
+    login_mobile = await client.post(
+        "/api/v1/auth/passenger/login",
+        json={"identifier": "9811100099", "password": "ReisenUser@2026"},
+    )
+    assert login_mobile.status_code == 200, login_mobile.text
+
+    login_email = await client.post(
+        "/api/v1/auth/passenger/login",
+        json={"identifier": "  aarav.sharma@example.com ", "password": "ReisenUser@2026"},
+    )
+    assert login_email.status_code == 200, login_email.text
+    tokens = login_email.json()
+
+    # Wrong password -> 401
+    bad_pw = await client.post(
+        "/api/v1/auth/passenger/login",
+        json={"identifier": "9811100099", "password": "WrongPassword!"},
+    )
+    assert bad_pw.status_code == 401
+
+    # 3. Sliding refresh returns rotated tokens
+    refresh_res = await client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": tokens["refresh_token"]},
+    )
+    assert refresh_res.status_code == 200, refresh_res.text
+    refreshed = refresh_res.json()
+    assert refreshed["access_token"]
+    assert refreshed["refresh_token"]
+    assert refreshed["user_type"] == "passenger"
+
+
+@pytest.mark.asyncio
+async def test_google_signin_signature_verification_and_mobile_onboarding(
+    client, monkeypatch
+):
+    from datetime import datetime, timedelta, timezone
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from jose import jwt as jose_jwt
+    from jose.backends import RSAKey
+    from app.core.config import get_settings
+    from app.services import google_auth_service
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    public_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    jwk_dict = RSAKey(public_pem, algorithm="RS256").to_dict()
+    jwk_dict["kid"] = "test-google-key-1"
+
+    test_client_id = "test-reisen-web-client.apps.googleusercontent.com"
+    monkeypatch.setattr(get_settings(), "GOOGLE_CLIENT_ID", test_client_id)
+
+    async def fake_fetch_jwks(force_refresh: bool = False):
+        return [jwk_dict]
+
+    monkeypatch.setattr(google_auth_service, "_fetch_google_jwks", fake_fetch_jwks)
+
+    providers_res = await client.get("/api/v1/auth/providers")
+    assert providers_res.status_code == 200
+    assert providers_res.json()["google_enabled"] is True
+    assert providers_res.json()["google_client_id"] == test_client_id
+
+    now = datetime.now(timezone.utc)
+    valid_id_token = jose_jwt.encode(
+        {
+            "iss": "https://accounts.google.com",
+            "aud": test_client_id,
+            "sub": "google-sub-10001",
+            "email": "Riya.Verma@Gmail.com",
+            "email_verified": True,
+            "name": "Riya Verma",
+            "picture": "https://lh3.googleusercontent.com/a/default",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=10)).timestamp()),
+        },
+        private_pem,
+        algorithm="RS256",
+        headers={"kid": "test-google-key-1"},
+    )
+
+    # First-time Google sign-in creates account cleanly with needs_mobile_number=True
+    g_res = await client.post(
+        "/api/v1/auth/passenger/google",
+        json={"id_token": valid_id_token},
+    )
+    assert g_res.status_code == 200, g_res.text
+    g_tokens = g_res.json()
+    assert g_tokens["needs_mobile_number"] is True
+    assert g_tokens["has_password"] is False
+    assert g_tokens["full_name"] == "Riya Verma"
+
+    headers = {"Authorization": f"Bearer {g_tokens['access_token']}"}
+    me_res = await client.get("/api/v1/auth/me", headers=headers)
+    assert me_res.status_code == 200
+    assert me_res.json()["email"] == "riya.verma@gmail.com"
+    assert me_res.json()["needs_mobile_number"] is True
+
+    # Invalid audience -> 401
+    wrong_aud_token = jose_jwt.encode(
+        {
+            "iss": "https://accounts.google.com",
+            "aud": "evil-client.apps.googleusercontent.com",
+            "sub": "google-sub-evil",
+            "email": "evil@gmail.com",
+            "email_verified": True,
+            "exp": int((now + timedelta(minutes=10)).timestamp()),
+        },
+        private_pem,
+        algorithm="RS256",
+        headers={"kid": "test-google-key-1"},
+    )
+    bad_g_res = await client.post(
+        "/api/v1/auth/passenger/google",
+        json={"id_token": wrong_aud_token},
+    )
+    assert bad_g_res.status_code == 401
+
+    # Complete 1-time mobile number + optional password
+    complete_res = await client.post(
+        "/api/v1/auth/me/complete-onboarding",
+        json={"mobile_number": "+91 9822233344", "password": "GooglePlusPw@1"},
+        headers=headers,
+    )
+    assert complete_res.status_code == 200, complete_res.text
+    assert complete_res.json()["mobile_number"] == "9822233344"
+    assert complete_res.json()["needs_mobile_number"] is False
+    assert complete_res.json()["has_password"] is True
+
+    # User can now sign in with mobile + password OR returning Google without OTP
+    pw_res = await client.post(
+        "/api/v1/auth/passenger/login",
+        json={"identifier": "9822233344", "password": "GooglePlusPw@1"},
+    )
+    assert pw_res.status_code == 200, pw_res.text
+    assert pw_res.json()["needs_mobile_number"] is False
+
+    # Captain Google flow also creates Captain entity & blocks going online if mobile missing
+    cap_token = jose_jwt.encode(
+        {
+            "iss": "accounts.google.com",
+            "aud": test_client_id,
+            "sub": "google-cap-20002",
+            "email": "captain.google@gmail.com",
+            "email_verified": True,
+            "name": "Vikram Captain",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=10)).timestamp()),
+        },
+        private_pem,
+        algorithm="RS256",
+        headers={"kid": "test-google-key-1"},
+    )
+    cap_res = await client.post(
+        "/api/v1/auth/captain/google",
+        json={"id_token": cap_token},
+    )
+    assert cap_res.status_code == 200, cap_res.text
+    assert cap_res.json()["user_type"] == "captain"
+    assert cap_res.json()["needs_mobile_number"] is True
+
+    # Returning Google login reuses existing Captain without duplication
+    cap_res_2 = await client.post(
+        "/api/v1/auth/captain/google",
+        json={"id_token": cap_token},
+    )
+    assert cap_res_2.status_code == 200
+    assert cap_res_2.json()["user_id"] == cap_res.json()["user_id"]
+

@@ -28,6 +28,7 @@ import { Input } from "@/components/ui/Input";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { Modal } from "@/components/ui/Modal";
 import { SOSModal } from "@/components/shared/SOSModal";
+import { AccountSecurityCard } from "@/components/auth/AccountSecurityCard";
 import { extractApiErrorMessage } from "@/hooks/useGeography";
 import { useLogout } from "@/hooks/useAuth";
 import {
@@ -209,7 +210,7 @@ export default function PassengerProfilePage() {
                 </h1>
                 <p className="flex items-center gap-1.5 text-sm text-text-secondary">
                   <Phone className="h-3.5 w-3.5" />
-                  {profile?.mobile_number}
+                  {profile?.mobile_number || profile?.email || "Add mobile below"}
                 </p>
                 <div className="mt-1 flex items-center gap-3 text-xs text-text-muted">
                   <span>{profile?.total_rides ?? 0} rides</span>
@@ -278,13 +279,6 @@ export default function PassengerProfilePage() {
               />
             </div>
 
-            <Input
-              label="Mobile Number"
-              value={profile?.mobile_number || ""}
-              disabled
-              helperText="Mobile number is verified via OTP and cannot be changed directly."
-            />
-
             <div className="flex justify-end">
               <Button type="submit" isLoading={updateProfile.isPending}>
                 Save Changes
@@ -293,6 +287,11 @@ export default function PassengerProfilePage() {
           </form>
         </CardContent>
       </Card>
+
+      <AccountSecurityCard
+        mobileNumber={profile?.mobile_number}
+        roleLabel="ride calls & SOS alerts"
+      />
 
       {/* Saved Places Manager */}
       <Card id="saved-places">

@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/Badge";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { NotificationBell } from "@/components/shared/NotificationBell";
 import { useCurrentUser, useLogout } from "@/hooks/useAuth";
+import { apiClient } from "@/lib/api-client";
 import { useAdminCities } from "@/hooks/useAdmin";
 import { useReisenSocket } from "@/hooks/useReisenSocket";
 import { useAdminScopeStore } from "@/store/adminScopeStore";
@@ -79,20 +80,32 @@ export default function AdminLayout({
   const logout = useLogout();
   const { userType, checkAuth } = useAuthStore();
   const [mounted, setMounted] = React.useState(false);
+  const [sessionReady, setSessionReady] = React.useState(false);
 
   React.useEffect(() => {
     setMounted(true);
   }, []);
 
   const hasToken = mounted && checkAuth();
-  const isAdminSession = mounted && hasToken && userType === "admin";
+  const isAdminSession = mounted && sessionReady && hasToken && userType === "admin";
 
   React.useEffect(() => {
     if (!mounted) return;
-    if (!hasToken || userType !== "admin") {
-      router.replace("/auth/admin");
-    }
-  }, [mounted, hasToken, userType, router]);
+    let active = true;
+    const verify = async () => {
+      const ok = await apiClient.ensureValidSession();
+      if (!active) return;
+      if (!ok || userType !== "admin") {
+        router.replace("/auth/admin");
+      } else {
+        setSessionReady(true);
+      }
+    };
+    void verify();
+    return () => {
+      active = false;
+    };
+  }, [mounted, userType, router]);
 
   const { data: me } = useCurrentUser(isAdminSession);
   const { data: cities } = useAdminCities();

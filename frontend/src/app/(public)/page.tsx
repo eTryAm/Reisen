@@ -55,12 +55,12 @@ const steps = [
 ];
 
 const cities = [
-  { name: "Bengaluru", status: "Active" },
+  { name: "Delhi NCR", status: "Active" },
+  { name: "Mumbai", status: "Active" },
   { name: "Hyderabad", status: "Active" },
   { name: "Pune", status: "Active" },
-  { name: "Jaipur", status: "Launching Soon" },
-  { name: "Indore", status: "Launching Soon" },
-  { name: "Chennai", status: "Launching Soon" },
+  { name: "Jaipur", status: "Active" },
+  { name: "Lucknow", status: "Active" },
 ];
 
 export default function LandingPage() {
@@ -92,13 +92,13 @@ export default function LandingPage() {
 
           <div className="flex items-center gap-3">
             <Link
-              href="/auth/captain"
+              href="/captain"
               className="hidden rounded-lg px-3.5 py-2 text-sm font-medium text-text-secondary transition-colors hover:bg-surface-tertiary hover:text-text-primary sm:inline-flex"
             >
-              Captain Login
+              Captain Portal
             </Link>
             <Link
-              href="/auth/passenger"
+              href="/ride"
               className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-600"
             >
               Book a Ride

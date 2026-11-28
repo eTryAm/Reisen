@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Bike, Clock, Home, LogOut, Shield, User } from "lucide-react";
 import { useAuthStore } from "@/store/authStore";
+import { apiClient } from "@/lib/api-client";
 import { useLogout } from "@/hooks/useAuth";
 import { useReisenSocket } from "@/hooks/useReisenSocket";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
@@ -27,6 +28,7 @@ export default function PassengerLayout({
   const logout = useLogout();
   const { isAuthenticated, userType, checkAuth } = useAuthStore();
   const [mounted, setMounted] = React.useState(false);
+  const [sessionReady, setSessionReady] = React.useState(false);
 
   React.useEffect(() => {
     setMounted(true);
@@ -34,14 +36,24 @@ export default function PassengerLayout({
 
   React.useEffect(() => {
     if (!mounted) return;
-    const hasToken = checkAuth();
-    if (!hasToken || userType !== "passenger") {
-      router.replace("/auth/passenger");
-    }
-  }, [mounted, isAuthenticated, userType, checkAuth, router]);
+    let active = true;
+    const verify = async () => {
+      const ok = await apiClient.ensureValidSession();
+      if (!active) return;
+      if (!ok || userType !== "passenger") {
+        router.replace("/auth/passenger");
+      } else {
+        setSessionReady(true);
+      }
+    };
+    void verify();
+    return () => {
+      active = false;
+    };
+  }, [mounted, isAuthenticated, userType, router]);
 
   const authorized =
-    mounted && isAuthenticated && userType === "passenger" && checkAuth();
+    mounted && sessionReady && isAuthenticated && userType === "passenger" && checkAuth();
 
   useReisenSocket({ enabled: authorized && pathname !== "/ride" });
 

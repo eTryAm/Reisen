@@ -15,10 +15,11 @@ import {
 } from "@/types";
 import { toast } from "@/components/ui/Toast";
 
-export function useCaptainProfile() {
+export function useCaptainProfile(enabled = true) {
   return useQuery({
     queryKey: ["captain", "profile"],
     queryFn: () => apiClient.get<CaptainDetail>("/captains/me"),
+    enabled,
     retry: 1,
   });
 }

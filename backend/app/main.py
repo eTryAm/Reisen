@@ -11,6 +11,7 @@ Configures:
 import asyncio
 from contextlib import asynccontextmanager
 import os
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -142,6 +143,56 @@ async def _ride_expiry_watchdog_loop() -> None:
             logger.warning("Ride expiry sweep iteration failed", error=str(exc))
 
 
+async def _ensure_schema_migrated_on_boot() -> None:
+    """Run Alembic upgrade to head if the DB is behind the latest auth schema."""
+    try:
+        async with AsyncSessionLocal() as db:
+            col_check = await db.execute(
+                text(
+                    "SELECT 1 FROM information_schema.columns "
+                    "WHERE table_name = 'users' AND column_name = 'google_sub'"
+                )
+            )
+            if col_check.scalar_one_or_none() is not None:
+                return
+    except Exception:
+        return
+
+    lock_client: aioredis.Redis | None = None
+    lock_acquired = False
+    try:
+        lock_client = aioredis.Redis(connection_pool=redis_pool)
+        lock_acquired = bool(
+            await lock_client.set("reisen:lock:alembic_upgrade", ws_manager.instance_id, nx=True, ex=90)
+        )
+    except Exception:
+        lock_acquired = True
+    finally:
+        if lock_client is not None:
+            try:
+                await lock_client.aclose()
+            except Exception:
+                pass
+
+    if not lock_acquired:
+        return
+
+    try:
+        from alembic import command
+        from alembic.config import Config
+
+        backend_dir = Path(__file__).resolve().parents[2]
+        alembic_ini = backend_dir / "alembic.ini"
+        if not alembic_ini.exists():
+            return
+        cfg = Config(str(alembic_ini))
+        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        logger.info("Applied pending Alembic migrations on startup")
+    except Exception as exc:
+        logger.warning("Startup Alembic upgrade check skipped", error=str(exc))
+
+
 async def _ensure_default_launch_cities_if_empty() -> None:
     """Seed non-Bengaluru India hubs once on boot if the environment has zero cities."""
     if os.getenv("BOOTSTRAP_DEFAULT_CITIES", "true").strip().lower() == "false":
@@ -192,6 +243,7 @@ async def lifespan(app: FastAPI):
     await ws_manager.start_redis_listener()
     watchdog_task: asyncio.Task | None = None
     if settings.ENVIRONMENT != "testing":
+        await _ensure_schema_migrated_on_boot()
         await _ensure_default_launch_cities_if_empty()
         watchdog_task = asyncio.create_task(_ride_expiry_watchdog_loop())
     yield

@@ -28,6 +28,7 @@ import { Input } from "@/components/ui/Input";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { extractApiErrorMessage } from "@/hooks/useGeography";
 import { useLogout } from "@/hooks/useAuth";
+import { AccountSecurityCard } from "@/components/auth/AccountSecurityCard";
 import { useActiveCities } from "@/hooks/usePassenger";
 import {
   useCaptainDocuments,
@@ -225,7 +226,7 @@ export default function CaptainProfilePage() {
                 </Badge>
               </div>
               <p className="text-sm text-text-secondary">
-                {profile.mobile_number} •{" "}
+                {profile.mobile_number || profile.email || "Add mobile number below"} •{" "}
                 {profile.city_name || "Select operating city below"}
               </p>
               <p className="mt-1 flex items-center gap-2 text-xs text-text-muted">
@@ -571,6 +572,11 @@ export default function CaptainProfilePage() {
           </div>
         </CardContent>
       </Card>
+
+      <AccountSecurityCard
+        mobileNumber={profile.mobile_number}
+        roleLabel="going online & passenger pickup calls"
+      />
     </div>
   );
 }
