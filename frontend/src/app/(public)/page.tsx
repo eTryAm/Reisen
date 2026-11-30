@@ -16,7 +16,6 @@ import {
   Navigation,
 } from "lucide-react";
 import { ReisenLogo } from "@/components/shared/ReisenLogo";
-import { PwaInstallButton } from "@/components/shared/PwaManager";
 import {
   DEFAULT_SITE_CONFIG,
   usePublicServiceCities,
@@ -99,7 +98,6 @@ export default function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-3">
-            <PwaInstallButton />
             <Link
               href="/captain"
               className="hidden rounded-lg px-3.5 py-2 text-sm font-medium text-text-secondary transition-colors hover:bg-surface-tertiary hover:text-text-primary sm:inline-flex"
