@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
 import {
   Bike,
@@ -14,6 +15,8 @@ import {
   BarChart3,
   CheckCircle2,
   Navigation,
+  Sparkles,
+  Wallet,
 } from "lucide-react";
 import { ReisenLogo } from "@/components/shared/ReisenLogo";
 import {
@@ -74,7 +77,12 @@ export default function LandingPage() {
       : cfg.brand_name;
   const telHref = `tel:${cfg.support_phone.replace(/[^+\d]/g, "")}`;
   const citiesList = serviceCities ?? [];
-  const activeCityCount = citiesList.filter((c) => c.status === "Active").length;
+  const activeCities = citiesList.filter((c) => c.status === "Active");
+  const activeCityCount = activeCities.length;
+  const [heroMode, setHeroMode] = React.useState<"ride" | "captain">("ride");
+  const [selectedCitySlug, setSelectedCitySlug] = React.useState<string>("");
+  const selectedHeroCity =
+    activeCities.find((c) => c.slug === selectedCitySlug) ?? activeCities[0] ?? null;
 
   return (
     <div className="flex min-h-screen flex-col bg-surface-primary">
@@ -169,34 +177,174 @@ export default function LandingPage() {
               </div>
             </div>
 
-            {/* Hero Visual Card */}
+            {/* Hero Interactive Widget (Dynamic Cities & Zero Static Fake Metrics) */}
             <div className="flex justify-center lg:justify-end">
-              <div className="w-full max-w-md rounded-3xl border border-white/20 bg-white/10 p-8 backdrop-blur-md shadow-2xl">
-                <div className="flex flex-col items-center justify-center rounded-2xl bg-white p-8 text-center text-text-primary shadow-card">
-                  <div className="mb-5 flex h-24 w-24 items-center justify-center rounded-full bg-brand-50 text-brand-500 ring-8 ring-brand-100/60">
-                    <Bike className="h-12 w-12" />
+              <div className="w-full max-w-md rounded-3xl border border-white/25 bg-white/10 p-5 sm:p-7 backdrop-blur-md shadow-2xl">
+                <div className="rounded-2xl bg-white p-6 text-text-primary shadow-card">
+                  {/* Interactive Role Switcher */}
+                  <div className="mb-5 grid grid-cols-2 rounded-xl bg-surface-secondary p-1 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setHeroMode("ride")}
+                      className={
+                        heroMode === "ride"
+                          ? "flex items-center justify-center gap-1.5 rounded-lg bg-brand-500 py-2 text-white shadow-sm transition-all"
+                          : "flex items-center justify-center gap-1.5 rounded-lg py-2 text-text-secondary hover:text-text-primary transition-all"
+                      }
+                    >
+                      <Bike className="h-3.5 w-3.5" />
+                      Book a Ride
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHeroMode("captain")}
+                      className={
+                        heroMode === "captain"
+                          ? "flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 py-2 text-white shadow-sm transition-all"
+                          : "flex items-center justify-center gap-1.5 rounded-lg py-2 text-text-secondary hover:text-text-primary transition-all"
+                      }
+                    >
+                      <Wallet className="h-3.5 w-3.5" />
+                      Drive &amp; Earn
+                    </button>
                   </div>
-                  <h2 className="text-xl font-bold text-text-primary">
-                    2-Min Average Pickup
-                  </h2>
-                  <p className="mt-2 text-sm text-text-secondary">
-                    Beat peak-hour traffic with dedicated two-wheeler captains
-                    across busy corridors.
-                  </p>
-                  <div className="mt-6 grid w-full grid-cols-3 gap-3 border-t border-surface-border pt-5 text-center">
-                    <div>
-                      <p className="text-lg font-extrabold text-brand-600">₹15</p>
-                      <p className="text-xs text-text-muted">Base Fare</p>
+
+                  {heroMode === "ride" ? (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+                          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                          {selectedHeroCity
+                            ? `Live in ${selectedHeroCity.name}`
+                            : "Live Bike Dispatch"}
+                        </span>
+                        <Sparkles className="h-4 w-4 text-brand-500" />
+                      </div>
+
+                      {activeCities.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {activeCities.slice(0, 4).map((city) => {
+                            const selected = selectedHeroCity?.id === city.id;
+                            return (
+                              <button
+                                key={city.id}
+                                type="button"
+                                onClick={() => setSelectedCitySlug(city.slug)}
+                                className={
+                                  selected
+                                    ? "rounded-lg border border-brand-500 bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700"
+                                    : "rounded-lg border border-surface-border bg-surface-secondary px-2.5 py-1 text-xs font-medium text-text-secondary hover:border-brand-300"
+                                }
+                              >
+                                {city.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Route Preview Visual */}
+                      <div className="rounded-xl border border-surface-border bg-surface-secondary/70 p-3.5">
+                        <div className="flex items-start gap-3">
+                          <div className="mt-1 flex flex-col items-center">
+                            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 ring-4 ring-emerald-100" />
+                            <span className="my-1 h-5 w-0.5 border-l-2 border-dashed border-slate-300" />
+                            <span className="h-2.5 w-2.5 rounded-full bg-brand-500 ring-4 ring-brand-100" />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-2.5 text-left">
+                            <div>
+                              <p className="text-[11px] font-medium uppercase tracking-wide text-text-muted">
+                                Pickup Point
+                              </p>
+                              <p className="truncate text-sm font-semibold text-text-primary">
+                                {selectedHeroCity
+                                  ? `${selectedHeroCity.name}, ${selectedHeroCity.state}`
+                                  : "Your Current GPS Location"}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[11px] font-medium uppercase tracking-wide text-text-muted">
+                                Drop-off Areas
+                              </p>
+                              {selectedHeroCity && selectedHeroCity.active_areas.length > 0 ? (
+                                <p className="truncate text-xs font-medium text-brand-700">
+                                  {selectedHeroCity.active_areas.slice(0, 3).join(" • ")}
+                                </p>
+                              ) : (
+                                <p className="text-xs text-text-secondary">
+                                  Enter destination to view exact fare
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        {selectedHeroCity?.operating_hours_start &&
+                          selectedHeroCity?.operating_hours_end && (
+                            <p className="mt-2.5 flex items-center gap-1 border-t border-surface-border pt-2 text-[11px] text-text-muted">
+                              <Clock className="h-3 w-3 text-brand-500" />
+                              Active Hours: {selectedHeroCity.operating_hours_start} –{" "}
+                              {selectedHeroCity.operating_hours_end}
+                            </p>
+                          )}
+                      </div>
+
+                      <Link
+                        href="/ride"
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-brand-600"
+                      >
+                        Check Live Fare &amp; Book
+                        <ArrowRight className="h-4 w-4" />
+                      </Link>
+
+                      <div className="grid grid-cols-3 gap-2 border-t border-surface-border pt-3 text-center">
+                        <div>
+                          <p className="text-xs font-bold text-text-primary">Upfront</p>
+                          <p className="text-[11px] text-text-muted">Exact Fare</p>
+                        </div>
+                        <div>
+                          <p className="text-xs font-bold text-text-primary">KYC</p>
+                          <p className="text-[11px] text-text-muted">Verified Fleet</p>
+                        </div>
+                        <div>
+                          <p className="text-xs font-bold text-text-primary">SOS</p>
+                          <p className="text-[11px] text-text-muted">Live Safety</p>
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-lg font-extrabold text-brand-600">4.8★</p>
-                      <p className="text-xs text-text-muted">Avg Rating</p>
+                  ) : (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-semibold text-brand-700">
+                          Captain Partner Portal
+                        </span>
+                        <Bike className="h-4 w-4 text-brand-500" />
+                      </div>
+                      <h2 className="text-lg font-bold text-text-primary">
+                        Ride on your schedule. Track every rupee clearly.
+                      </h2>
+                      <ul className="space-y-2.5 text-sm text-text-secondary">
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                          Go online or offline anytime in active zones
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                          Collect trip fares directly &amp; see instant trip ledger
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                          Simple weekly UPI QR dispatch settlement
+                        </li>
+                      </ul>
+                      <Link
+                        href="/auth/captain"
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-slate-800"
+                      >
+                        Start Driving with {brandTitle}
+                        <ArrowRight className="h-4 w-4" />
+                      </Link>
                     </div>
-                    <div>
-                      <p className="text-lg font-extrabold text-brand-600">24/7</p>
-                      <p className="text-xs text-text-muted">SOS Support</p>
-                    </div>
-                  </div>
+                  )}
                 </div>
               </div>
             </div>

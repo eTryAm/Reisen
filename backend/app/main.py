@@ -152,7 +152,9 @@ async def _ensure_schema_migrated_on_boot() -> None:
                     "SELECT ("
                     "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'google_sub')"
                     " AND "
-                    "to_regclass('public.platform_settings') IS NOT NULL"
+                    "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'platform_settings' AND column_name = 'commission_upi_id')"
+                    " AND "
+                    "to_regclass('public.weekly_commission_dispatches') IS NOT NULL"
                     ")"
                 )
             )

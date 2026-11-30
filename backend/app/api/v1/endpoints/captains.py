@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 import redis.asyncio as aioredis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,7 +34,16 @@ from app.schemas.captain import (
     VehicleResponse,
     VehicleUpsertRequest,
 )
+from app.schemas.weekly_dispatch import (
+    CaptainWeeklyDispatchOverviewResponse,
+    WeeklyDispatchItemResponse,
+)
 from app.services.captain_tracking_service import CaptainTrackingService
+from app.services.weekly_dispatch_service import (
+    get_captain_weekly_dispatch_overview,
+    submit_captain_weekly_dispatch,
+)
+from app.websockets.manager import ws_manager
 from app.services.ride_engine_service import (
     accept_ride_offer,
     build_captain_detail,
@@ -581,3 +590,52 @@ async def get_my_earnings(
     """Return captain earnings breakdown (today, week, month, total, recent collections)."""
     captain = await _get_captain(current_user, db)
     return await get_captain_earnings_summary(captain, db)
+
+
+@router.get("/me/weekly-dispatch", response_model=CaptainWeeklyDispatchOverviewResponse)
+async def get_my_weekly_dispatch(
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Get current IST week commission summary, Admin QR/UPI details, and dispatch status."""
+    captain = await _get_captain(current_user, db)
+    return await get_captain_weekly_dispatch_overview(captain, db)
+
+
+@router.post(
+    "/me/weekly-dispatch/submit",
+    response_model=WeeklyDispatchItemResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def submit_my_weekly_dispatch(
+    request: Request,
+    paid_confirmed: bool = Form(...),
+    utr_reference: str = Form(...),
+    expected_amount_paise: Optional[int] = Form(default=None),
+    captain_note: Optional[str] = Form(default=None),
+    proof_file: Optional[UploadFile] = File(default=None),
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Submit a manual weekly commission UPI/QR payment with UTR & confirmation for admin approval."""
+    captain = await _get_captain(current_user, db)
+    proof_bytes: Optional[bytes] = None
+    if proof_file is not None and proof_file.filename:
+        proof_bytes = await proof_file.read()
+
+    item = await submit_captain_weekly_dispatch(
+        captain.id,
+        actor_user_id=current_user.id,
+        paid_confirmed=paid_confirmed,
+        utr_reference=utr_reference,
+        expected_amount_paise=expected_amount_paise,
+        captain_note=captain_note,
+        proof_image_bytes=proof_bytes,
+        db=db,
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    await ws_manager.broadcast_to_admins(
+        {"type": "admin_financial_update", "captain_id": str(captain.id), "dispatch_id": item.id}
+    )
+    return item

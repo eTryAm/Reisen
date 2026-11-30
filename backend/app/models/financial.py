@@ -55,6 +55,12 @@ class PaymentStatus(str, enum.Enum):
     failed = "failed"
 
 
+class DispatchSubmissionStatus(str, enum.Enum):
+    submitted = "submitted"
+    approved = "approved"
+    rejected = "rejected"
+
+
 class CommissionConfiguration(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "commission_configurations"
 
@@ -198,3 +204,58 @@ class Payment(Base, UUIDMixin, TimestampMixin):
 
     def __repr__(self) -> str:
         return f"<Payment id={self.id} amount={self.amount_paise}p status={self.status}>"
+
+
+class WeeklyCommissionDispatch(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "weekly_commission_dispatches"
+
+    captain_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("captains.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    settlement_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("settlements.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    week_key: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    week_label: Mapped[str] = mapped_column(String(80), nullable=False)
+    period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    amount_paise: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    paid_confirmed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    utr_reference: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    payment_method: Mapped[str] = mapped_column(String(32), default="upi_qr", nullable=False)
+    proof_image_data: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    captain_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    status: Mapped[str] = mapped_column(
+        SAEnum(
+            DispatchSubmissionStatus,
+            name="dispatch_submission_status_enum",
+            create_type=True,
+        ),
+        default=DispatchSubmissionStatus.submitted,
+        nullable=False,
+        index=True,
+    )
+    submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    reviewed_by: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    def __repr__(self) -> str:
+        return (
+            f"<WeeklyCommissionDispatch id={self.id} captain_id={self.captain_id} "
+            f"week={self.week_key} amount={self.amount_paise}p status={self.status}>"
+        )

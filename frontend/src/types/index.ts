@@ -827,6 +827,55 @@ export interface SettlementItem {
   notes?: string | null;
 }
 
+export interface DispatchQRConfig {
+  qr_configured: boolean;
+  qr_image_data?: string | null;
+  upi_id?: string | null;
+  payee_name?: string | null;
+  payment_note?: string | null;
+  updated_at?: string | null;
+}
+
+export interface WeeklyDispatchItem {
+  id: string;
+  captain_id: string;
+  captain_name?: string | null;
+  captain_mobile?: string | null;
+  city_name?: string | null;
+  settlement_id?: string | null;
+  week_key: string;
+  week_label: string;
+  period_start: string;
+  period_end: string;
+  amount_paise: number;
+  paid_confirmed: boolean;
+  utr_reference: string;
+  payment_method: string;
+  has_proof_image: boolean;
+  proof_image_data?: string | null;
+  captain_note?: string | null;
+  status: "submitted" | "approved" | "rejected";
+  submitted_at: string;
+  reviewed_at?: string | null;
+  admin_note?: string | null;
+  rejection_reason?: string | null;
+}
+
+export interface CaptainWeeklyDispatchOverview {
+  week_key: string;
+  week_label: string;
+  period_start: string;
+  period_end: string;
+  outstanding_dues_paise: number;
+  this_week_commission_paise: number;
+  this_week_approved_paise: number;
+  dispatch_done_this_week: boolean;
+  qr_config: DispatchQRConfig;
+  pending_submission?: WeeklyDispatchItem | null;
+  latest_submission?: WeeklyDispatchItem | null;
+  recent_dispatches: WeeklyDispatchItem[];
+}
+
 export interface PromotionItem {
   id: string;
   code: string;

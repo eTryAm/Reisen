@@ -10,6 +10,7 @@ import {
   CaptainDueItem,
   CashCollectionItem,
   CommissionConfiguration,
+  DispatchQRConfig,
   FareConfiguration,
   FinancialLedgerEntry,
   FinancialSummary,
@@ -19,6 +20,7 @@ import {
   SettlementItem,
   SupportTicket,
   SupportTicketDetail,
+  WeeklyDispatchItem,
 } from "@/types";
 import { toast } from "@/components/ui/Toast";
 
@@ -587,5 +589,120 @@ export function useAdminActivityLogs(limit = 50) {
     queryFn: () =>
       apiClient.get<AdminActivityLogItem[]>("/admin/activity-logs", { limit }),
     retry: 1,
+  });
+}
+
+// ============================================================================
+// Admin QR Config & Weekly Captain Commission Dispatch Verification
+// ============================================================================
+
+export function useAdminDispatchQR() {
+  return useQuery({
+    queryKey: ["admin", "financial", "dispatch-qr"],
+    queryFn: () => apiClient.get<DispatchQRConfig>("/financial/dispatch-qr"),
+    retry: 1,
+  });
+}
+
+export function useUpdateAdminDispatchQR() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: {
+      upiId?: string;
+      payeeName?: string;
+      paymentNote?: string;
+      clearQrImage?: boolean;
+      qrFile?: File | null;
+    }) => {
+      const formData = new FormData();
+      if (payload.upiId !== undefined) formData.append("upi_id", payload.upiId);
+      if (payload.payeeName !== undefined)
+        formData.append("payee_name", payload.payeeName);
+      if (payload.paymentNote !== undefined)
+        formData.append("payment_note", payload.paymentNote);
+      formData.append("clear_qr_image", String(Boolean(payload.clearQrImage)));
+      if (payload.qrFile) formData.append("qr_file", payload.qrFile);
+      return apiClient.putForm<DispatchQRConfig>("/financial/dispatch-qr", formData);
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["admin", "financial", "dispatch-qr"], updated);
+      queryClient.invalidateQueries({ queryKey: ["admin", "financial"] });
+      toast.success("Commission Payment QR saved");
+    },
+    onError: (err) => {
+      toast.error("Failed to save QR settings", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useWeeklyDispatches(
+  page = 1,
+  size = 20,
+  statusFilter = "all"
+) {
+  return useQuery({
+    queryKey: ["admin", "financial", "weekly-dispatches", page, size, statusFilter],
+    queryFn: () =>
+      apiClient.get<PaginatedResponse<WeeklyDispatchItem>>(
+        "/financial/weekly-dispatches",
+        {
+          page,
+          size,
+          ...(statusFilter !== "all" ? { status_filter: statusFilter } : {}),
+        }
+      ),
+    retry: 1,
+  });
+}
+
+export function useApproveWeeklyDispatch() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      dispatchId,
+      adminNote,
+    }: {
+      dispatchId: string;
+      adminNote?: string;
+    }) =>
+      apiClient.post<WeeklyDispatchItem>(
+        `/financial/weekly-dispatches/${dispatchId}/approve`,
+        adminNote ? { admin_note: adminNote } : {}
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "financial"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "stats"] });
+      toast.success("Weekly dispatch approved & settled");
+    },
+    onError: (err) => {
+      toast.error("Approval failed", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useRejectWeeklyDispatch() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      dispatchId,
+      rejectionReason,
+    }: {
+      dispatchId: string;
+      rejectionReason: string;
+    }) =>
+      apiClient.post<WeeklyDispatchItem>(
+        `/financial/weekly-dispatches/${dispatchId}/reject`,
+        { rejection_reason: rejectionReason }
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "financial"] });
+      toast.info("Weekly dispatch rejected — captain notified");
+    },
+    onError: (err) => {
+      toast.error("Rejection failed", extractApiErrorMessage(err));
+    },
   });
 }

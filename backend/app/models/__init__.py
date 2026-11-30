@@ -15,7 +15,8 @@ from app.models.ride import (
 from app.models.fare import FareConfiguration, FareBreakdown
 from app.models.financial import (
     CommissionConfiguration, FinancialLedger,
-    CashCollection, Settlement, Payment
+    CashCollection, Settlement, Payment,
+    WeeklyCommissionDispatch, DispatchSubmissionStatus,
 )
 from app.models.rating import Rating, Review
 from app.models.promotion import Promotion, PromotionUsage
@@ -35,6 +36,7 @@ __all__ = [
     "FareConfiguration", "FareBreakdown",
     "CommissionConfiguration", "FinancialLedger",
     "CashCollection", "Settlement", "Payment",
+    "WeeklyCommissionDispatch", "DispatchSubmissionStatus",
     "Rating", "Review",
     "Promotion", "PromotionUsage",
     "SupportTicket", "TicketMessage",

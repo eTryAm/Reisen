@@ -57,6 +57,12 @@ class PlatformSettings(Base, UUIDMixin, TimestampMixin):
     goatcounter_api_token: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     analytics_password_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
+    # Admin UPI / QR configuration for Captain weekly commission dispatch
+    commission_qr_image_data: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    commission_upi_id: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    commission_payee_name: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    commission_payment_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
     updated_by: Mapped[Optional[uuid.UUID]] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),

@@ -281,6 +281,11 @@ class ApiClient {
       .post<T>(url, formData, { headers: { "Content-Type": "multipart/form-data" } })
       .then((r) => r.data);
 
+  putForm = <T>(url: string, formData: FormData) =>
+    this.client
+      .put<T>(url, formData, { headers: { "Content-Type": "multipart/form-data" } })
+      .then((r) => r.data);
+
   getBlob = (url: string, params?: Record<string, unknown>) =>
     this.client
       .get<Blob>(url, { params, responseType: "blob" })

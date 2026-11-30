@@ -222,6 +222,13 @@ export function useReisenSocket({
             } else if (event.type === "admin_captain_update") {
               queryClient.invalidateQueries({ queryKey: ["admin", "captains"] });
               queryClient.invalidateQueries({ queryKey: ["admin", "stats"] });
+            } else if (event.type === "admin_financial_update") {
+              queryClient.invalidateQueries({ queryKey: ["admin", "financial"] });
+              queryClient.invalidateQueries({ queryKey: ["admin", "stats"] });
+            } else if (event.type === "captain_dispatch_updated") {
+              queryClient.invalidateQueries({ queryKey: ["captain", "weekly-dispatch"] });
+              queryClient.invalidateQueries({ queryKey: ["captain", "earnings"] });
+              queryClient.invalidateQueries({ queryKey: ["captain", "profile"] });
             } else if (event.type === "notification") {
               queryClient.invalidateQueries({ queryKey: ["notifications"] });
               queryClient.invalidateQueries({ queryKey: ["support", "tickets"] });

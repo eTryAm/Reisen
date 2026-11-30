@@ -5,7 +5,7 @@ import math
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +24,7 @@ from app.models.city import City
 from app.models.financial import (
     CashCollection,
     CommissionConfiguration,
+    DispatchSubmissionStatus,
     FinancialLedger,
     LedgerEntityType,
     LedgerTransactionType,
@@ -35,9 +36,25 @@ from app.models.financial import (
 )
 from app.models.ride import Ride, RideRequest
 from app.models.user import User, UserProfile
+from app.schemas.weekly_dispatch import (
+    AdminWeeklyDispatchListResponse,
+    DispatchQRConfigResponse,
+    WeeklyDispatchApproveRequest,
+    WeeklyDispatchItemResponse,
+    WeeklyDispatchRejectRequest,
+)
 from app.services.audit_service import record_admin_action
 from app.services.notification_service import create_and_push_notification
 from app.services.ride_engine_service import _append_ledger_entry
+from app.services.site_settings_service import get_or_create_platform_settings
+from app.services.weekly_dispatch_service import (
+    approve_weekly_dispatch,
+    build_qr_config_response,
+    list_admin_weekly_dispatches,
+    reject_weekly_dispatch,
+    update_dispatch_qr_config,
+)
+from app.websockets.manager import ws_manager
 
 router = APIRouter()
 
@@ -763,3 +780,146 @@ async def mark_settlement_paid(
         "settled_at": settlement.settled_at.isoformat() if settlement.settled_at else None,
         "captain_outstanding_dues_paise": captain.outstanding_dues_paise,
     }
+
+
+# ─── Admin QR Setup & Weekly Captain Commission Dispatch Verification ─────────
+
+
+@router.get("/dispatch-qr", response_model=DispatchQRConfigResponse)
+async def get_dispatch_qr_config(
+    _current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Get configured Admin UPI QR code & payment details for captain weekly commission dispatches."""
+    row = await get_or_create_platform_settings(db)
+    return build_qr_config_response(row)
+
+
+@router.put("/dispatch-qr", response_model=DispatchQRConfigResponse)
+async def upsert_dispatch_qr_config(
+    request: Request,
+    upi_id: Optional[str] = Form(default=None),
+    payee_name: Optional[str] = Form(default=None),
+    payment_note: Optional[str] = Form(default=None),
+    clear_qr_image: bool = Form(default=False),
+    qr_file: Optional[UploadFile] = File(default=None),
+    current_user: User = Depends(require_permission("settlement.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Upload or update Admin UPI QR image (PNG/JPG/WEBP) and payment details."""
+    qr_bytes: Optional[bytes] = None
+    if qr_file is not None and qr_file.filename:
+        qr_bytes = await qr_file.read()
+
+    cfg = await update_dispatch_qr_config(
+        db,
+        admin_user=current_user,
+        upi_id=upi_id,
+        payee_name=payee_name,
+        payment_note=payment_note,
+        qr_image_bytes=qr_bytes,
+        clear_qr_image=clear_qr_image,
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    await ws_manager.broadcast_to_admins({"type": "admin_financial_update"})
+    return cfg
+
+
+@router.get("/weekly-dispatches", response_model=AdminWeeklyDispatchListResponse)
+async def get_weekly_dispatches(
+    page: int = Query(1, ge=1),
+    size: int = Query(20, ge=1, le=100),
+    status_filter: Optional[DispatchSubmissionStatus] = Query(None),
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """List captain weekly QR dispatch payment submissions for verification."""
+    accessible = await get_accessible_city_ids(current_user.id, db)
+    return await list_admin_weekly_dispatches(
+        db,
+        accessible_city_ids=accessible,
+        status_filter=status_filter,
+        page=page,
+        size=size,
+    )
+
+
+@router.post("/weekly-dispatches/{dispatch_id}/approve", response_model=WeeklyDispatchItemResponse)
+async def approve_captain_weekly_dispatch(
+    dispatch_id: UUID,
+    request: Request,
+    payload: Optional[WeeklyDispatchApproveRequest] = Body(default=None),
+    current_user: User = Depends(require_permission("settlement.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Approve a captain's weekly QR payment, settle ledger & dues, and mark dispatch done."""
+    item, captain_user_id, dues_after = await approve_weekly_dispatch(
+        dispatch_id,
+        admin_user=current_user,
+        admin_note=payload.admin_note if payload else None,
+        db=db,
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    await ws_manager.send_to_user(
+        captain_user_id,
+        {
+            "type": "captain_dispatch_updated",
+            "dispatch_id": item.id,
+            "status": "approved",
+            "dues_after_paise": dues_after,
+        },
+    )
+    await ws_manager.send_to_user(
+        captain_user_id,
+        {
+            "type": "notification",
+            "subject": "This Week Dispatch Done",
+            "body": f"Your weekly commission dispatch (UTR {item.utr_reference}) is approved.",
+        },
+    )
+    await ws_manager.broadcast_to_admins(
+        {"type": "admin_financial_update", "dispatch_id": item.id}
+    )
+    return item
+
+
+@router.post("/weekly-dispatches/{dispatch_id}/reject", response_model=WeeklyDispatchItemResponse)
+async def reject_captain_weekly_dispatch(
+    dispatch_id: UUID,
+    request: Request,
+    payload: WeeklyDispatchRejectRequest,
+    current_user: User = Depends(require_permission("settlement.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Reject an unverified weekly QR payment submission with a clear reason so captain can retry."""
+    item, captain_user_id = await reject_weekly_dispatch(
+        dispatch_id,
+        admin_user=current_user,
+        rejection_reason=payload.rejection_reason,
+        db=db,
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    await ws_manager.send_to_user(
+        captain_user_id,
+        {
+            "type": "captain_dispatch_updated",
+            "dispatch_id": item.id,
+            "status": "rejected",
+            "reason": item.rejection_reason,
+        },
+    )
+    await ws_manager.send_to_user(
+        captain_user_id,
+        {
+            "type": "notification",
+            "subject": "Weekly Dispatch Verification Rejected",
+            "body": item.rejection_reason,
+        },
+    )
+    await ws_manager.broadcast_to_admins(
+        {"type": "admin_financial_update", "dispatch_id": item.id}
+    )
+    return item

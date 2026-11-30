@@ -11,7 +11,9 @@ import {
   CaptainRideHistoryItem,
   CaptainRideOffer,
   CaptainVehicle,
+  CaptainWeeklyDispatchOverview,
   PaginatedResponse,
+  WeeklyDispatchItem,
 } from "@/types";
 import { toast } from "@/components/ui/Toast";
 
@@ -333,6 +335,56 @@ export function useUploadCaptainDocument() {
     },
     onError: (err) => {
       toast.error("Upload failed", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useCaptainWeeklyDispatch() {
+  return useQuery({
+    queryKey: ["captain", "weekly-dispatch"],
+    queryFn: () =>
+      apiClient.get<CaptainWeeklyDispatchOverview>("/captains/me/weekly-dispatch"),
+    retry: 1,
+  });
+}
+
+export function useSubmitCaptainWeeklyDispatch() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: {
+      paidConfirmed: boolean;
+      utrReference: string;
+      expectedAmountPaise: number;
+      captainNote?: string;
+      proofFile?: File | null;
+    }) => {
+      const formData = new FormData();
+      formData.append("paid_confirmed", String(payload.paidConfirmed));
+      formData.append("utr_reference", payload.utrReference.trim());
+      formData.append("expected_amount_paise", String(payload.expectedAmountPaise));
+      if (payload.captainNote && payload.captainNote.trim()) {
+        formData.append("captain_note", payload.captainNote.trim());
+      }
+      if (payload.proofFile) {
+        formData.append("proof_file", payload.proofFile);
+      }
+      return apiClient.postForm<WeeklyDispatchItem>(
+        "/captains/me/weekly-dispatch/submit",
+        formData
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["captain", "weekly-dispatch"] });
+      queryClient.invalidateQueries({ queryKey: ["captain", "earnings"] });
+      toast.success(
+        "Payment submitted for approval",
+        "Admin will verify your UTR and mark this week's dispatch done."
+      );
+    },
+    onError: (err) => {
+      queryClient.invalidateQueries({ queryKey: ["captain", "weekly-dispatch"] });
+      toast.error("Submission failed", extractApiErrorMessage(err));
     },
   });
 }

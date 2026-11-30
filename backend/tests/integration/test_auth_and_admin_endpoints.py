@@ -847,3 +847,232 @@ async def test_public_service_cities_syncs_with_admin_changes(client, test_db: A
     assert indore_back["status"] == "Active"
     assert indore_back["active_areas"] == ["Vijay Nagar"]
 
+
+@pytest.mark.asyncio
+async def test_weekly_qr_commission_dispatch_flow_and_security(client, test_db: AsyncSession):
+    import io
+    from PIL import Image
+    from sqlalchemy import select
+    from app.models.captain import Captain, CaptainStatus
+    from app.models.financial import FinancialLedger, Payment, Settlement
+
+    role_map = await seed_roles_and_permissions(test_db)
+    sup_admin = User(
+        mobile_number="9900000111",
+        email="supadmin.dispatch@reisen.in",
+        hashed_password=hash_password("Admin@Reisen123"),
+        user_type=UserType.admin,
+        is_active=True,
+        is_verified=True,
+    )
+    cap1_user = User(
+        mobile_number="9900000112",
+        user_type=UserType.captain,
+        is_active=True,
+        is_verified=True,
+    )
+    cap2_user = User(
+        mobile_number="9900000113",
+        user_type=UserType.captain,
+        is_active=True,
+        is_verified=True,
+    )
+    pax_user = User(
+        mobile_number="9900000114",
+        user_type=UserType.passenger,
+        is_active=True,
+        is_verified=True,
+    )
+    test_db.add_all([sup_admin, cap1_user, cap2_user, pax_user])
+    await test_db.flush()
+    test_db.add(UserRole(user_id=sup_admin.id, role_id=role_map["Super Admin"].id, city_id=None))
+    test_db.add(UserProfile(user_id=cap1_user.id, full_name="Rajesh Captain"))
+    test_db.add(UserProfile(user_id=cap2_user.id, full_name="Suresh Captain"))
+
+    cap1 = Captain(
+        user_id=cap1_user.id,
+        status=CaptainStatus.approved,
+        outstanding_dues_paise=25000,
+    )
+    cap2 = Captain(
+        user_id=cap2_user.id,
+        status=CaptainStatus.approved,
+        outstanding_dues_paise=10000,
+    )
+    test_db.add_all([cap1, cap2, Passenger(user_id=pax_user.id)])
+    await test_db.flush()
+    cap1_id = cap1.id
+    await test_db.commit()
+
+    sup_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(sup_admin.id), extra_claims={'user_type': 'admin'})}"
+    }
+    cap1_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(cap1_user.id), extra_claims={'user_type': 'captain'})}"
+    }
+    cap2_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(cap2_user.id), extra_claims={'user_type': 'captain'})}"
+    }
+    pax_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(pax_user.id), extra_claims={'user_type': 'passenger'})}"
+    }
+
+    # Build valid PNG in memory
+    png_buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (249, 115, 22)).save(png_buf, format="PNG")
+    valid_png = png_buf.getvalue()
+
+    # Role checks & SVG/XSS QR rejection
+    assert (await client.get("/api/v1/financial/weekly-dispatches", headers=pax_headers)).status_code == 403
+    assert (await client.get("/api/v1/captains/me/weekly-dispatch", headers=pax_headers)).status_code == 403
+
+    bad_svg = await client.put(
+        "/api/v1/financial/dispatch-qr",
+        data={"upi_id": "reisen@okaxis"},
+        files={"qr_file": ("bad.svg", b"<svg><script>alert(1)</script></svg>", "image/svg+xml")},
+        headers=sup_headers,
+    )
+    assert bad_svg.status_code == 400
+
+    # Admin configures QR PNG & UPI ID cleanly
+    ok_qr = await client.put(
+        "/api/v1/financial/dispatch-qr",
+        data={
+            "upi_id": "reisen@okaxis",
+            "payee_name": "Reisen Mobility",
+            "payment_note": "Scan and pay weekly commission.",
+        },
+        files={"qr_file": ("qr.png", valid_png, "image/png")},
+        headers=sup_headers,
+    )
+    assert ok_qr.status_code == 200, ok_qr.text
+    assert ok_qr.json()["qr_configured"] is True
+    assert ok_qr.json()["qr_image_data"].startswith("data:image/png;base64,")
+
+    # Captain checks weekly dispatch overview
+    cap1_ov = await client.get("/api/v1/captains/me/weekly-dispatch", headers=cap1_headers)
+    assert cap1_ov.status_code == 200, cap1_ov.text
+    ov1 = cap1_ov.json()
+    assert ov1["outstanding_dues_paise"] == 25000
+    assert ov1["dispatch_done_this_week"] is False
+    assert ov1["qr_config"]["upi_id"] == "reisen@okaxis"
+
+    # Rejects missing checkbox confirmation or tampered expected amount
+    no_tick = await client.post(
+        "/api/v1/captains/me/weekly-dispatch/submit",
+        data={"paid_confirmed": "false", "utr_reference": "432198765432", "expected_amount_paise": "25000"},
+        headers=cap1_headers,
+    )
+    assert no_tick.status_code == 400
+
+    tamper_amt = await client.post(
+        "/api/v1/captains/me/weekly-dispatch/submit",
+        data={"paid_confirmed": "true", "utr_reference": "432198765432", "expected_amount_paise": "100"},
+        headers=cap1_headers,
+    )
+    assert tamper_amt.status_code == 409
+
+    # Valid submission by cap1
+    sub1 = await client.post(
+        "/api/v1/captains/me/weekly-dispatch/submit",
+        data={
+            "paid_confirmed": "true",
+            "utr_reference": "utr 432198765432",
+            "expected_amount_paise": "25000",
+            "captain_note": "Paid via PhonePe",
+        },
+        files={"proof_file": ("receipt.png", valid_png, "image/png")},
+        headers=cap1_headers,
+    )
+    assert sub1.status_code == 201, sub1.text
+    d1_id = sub1.json()["id"]
+    assert sub1.json()["status"] == "submitted"
+    assert sub1.json()["utr_reference"] == "UTR432198765432"
+    assert sub1.json()["has_proof_image"] is True
+
+    # Double submit while pending -> 409; UTR replay by cap2 -> 409
+    dup_sub1 = await client.post(
+        "/api/v1/captains/me/weekly-dispatch/submit",
+        data={"paid_confirmed": "true", "utr_reference": "ANOTHERUTR123", "expected_amount_paise": "25000"},
+        headers=cap1_headers,
+    )
+    assert dup_sub1.status_code == 409
+
+    replay_utr = await client.post(
+        "/api/v1/captains/me/weekly-dispatch/submit",
+        data={"paid_confirmed": "true", "utr_reference": "UTR432198765432", "expected_amount_paise": "10000"},
+        headers=cap2_headers,
+    )
+    assert replay_utr.status_code == 409
+
+    # Cap2 submits valid UTR -> Admin rejects -> Cap2 retries with corrected UTR
+    sub2 = await client.post(
+        "/api/v1/captains/me/weekly-dispatch/submit",
+        data={"paid_confirmed": "true", "utr_reference": "999988887777", "expected_amount_paise": "10000"},
+        headers=cap2_headers,
+    )
+    assert sub2.status_code == 201
+    rej2 = await client.post(
+        f"/api/v1/financial/weekly-dispatches/{sub2.json()['id']}/reject",
+        json={"rejection_reason": "UTR not matched in bank statement"},
+        headers=sup_headers,
+    )
+    assert rej2.status_code == 200
+    assert rej2.json()["status"] == "rejected"
+
+    sub2_retry = await client.post(
+        "/api/v1/captains/me/weekly-dispatch/submit",
+        data={"paid_confirmed": "true", "utr_reference": "999988887778", "expected_amount_paise": "10000"},
+        headers=cap2_headers,
+    )
+    assert sub2_retry.status_code == 201
+
+    # Admin lists pending dispatches and approves cap1 -> ledger + settlement + dues cleared
+    pending_list = await client.get(
+        "/api/v1/financial/weekly-dispatches?status_filter=submitted",
+        headers=sup_headers,
+    )
+    assert pending_list.status_code == 200
+    assert pending_list.json()["total"] == 2
+
+    appr1 = await client.post(
+        f"/api/v1/financial/weekly-dispatches/{d1_id}/approve",
+        json={"admin_note": "Verified in HDFC statement"},
+        headers=sup_headers,
+    )
+    assert appr1.status_code == 200, appr1.text
+    assert appr1.json()["status"] == "approved"
+    assert appr1.json()["settlement_id"] is not None
+
+    # Double approval prevented -> 409
+    dup_appr = await client.post(
+        f"/api/v1/financial/weekly-dispatches/{d1_id}/approve",
+        headers=sup_headers,
+    )
+    assert dup_appr.status_code == 409
+
+    # Cap1 now sees dispatch_done_this_week=True and 0 dues
+    cap1_after = await client.get("/api/v1/captains/me/weekly-dispatch", headers=cap1_headers)
+    assert cap1_after.status_code == 200
+    assert cap1_after.json()["outstanding_dues_paise"] == 0
+    assert cap1_after.json()["dispatch_done_this_week"] is True
+    assert cap1_after.json()["this_week_approved_paise"] == 25000
+
+    # Verify Settlement, Payment, and FinancialLedger persisted accurately
+    test_db.expire_all()
+    settlement_row = (
+        await test_db.execute(select(Settlement).where(Settlement.captain_id == cap1_id))
+    ).scalar_one()
+    assert settlement_row.net_payable_paise == 25000
+    payment_row = (
+        await test_db.execute(select(Payment).where(Payment.settlement_id == settlement_row.id))
+    ).scalar_one()
+    assert payment_row.reference_number == "UTR432198765432"
+    ledger_row = (
+        await test_db.execute(
+            select(FinancialLedger).where(FinancialLedger.entity_id == cap1_id)
+        )
+    ).scalar_one()
+    assert ledger_row.amount_paise == 25000
+    assert ledger_row.reference_id == "UTR432198765432"
+
