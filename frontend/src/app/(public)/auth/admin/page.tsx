@@ -2,9 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Lock, Mail, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Lock, Mail } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { ReisenLogo } from "@/components/shared/ReisenLogo";
 import { useAdminLogin } from "@/hooks/useAuth";
 import { extractApiErrorMessage } from "@/hooks/useGeography";
 import { useAuthStore } from "@/store/authStore";
@@ -55,13 +56,8 @@ export default function AdminAuthPage() {
 
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-brand-500/15 text-brand-400 ring-1 ring-brand-500/30">
-            <ShieldAlert className="h-6 w-6" />
-          </div>
-          <span className="rounded-full bg-slate-800 px-3 py-0.5 text-xs font-semibold uppercase tracking-wider text-brand-400">
-            Reisen Operations
-          </span>
-          <h1 className="mt-2 text-2xl font-bold text-white">Admin Console</h1>
+          <ReisenLogo size="lg" badge="Admin" darkSurface className="mb-3" />
+          <h1 className="mt-1 text-2xl font-bold text-white">Admin Console</h1>
           <p className="mt-1 text-sm text-slate-400">
             {alreadyAdmin
               ? "You already have an active administrator session"

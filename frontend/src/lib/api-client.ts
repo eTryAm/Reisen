@@ -52,7 +52,8 @@ function isAuthEndpoint(url?: string): boolean {
     url.includes("/auth/captain/") ||
     url.includes("/auth/providers") ||
     url.includes("/auth/refresh") ||
-    url.includes("/auth/logout")
+    url.includes("/auth/logout") ||
+    url.includes("/public/analytics/unlock")
   );
 }
 
@@ -95,6 +96,7 @@ function getLoginRedirectPath(): string {
 
 interface RetryableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
+  _skipAuthRefresh?: boolean;
 }
 
 class ApiClient {
@@ -112,10 +114,10 @@ class ApiClient {
   }
 
   private setupInterceptors() {
-    // Request: attach token
+    // Request: attach token unless caller passed an explicit Authorization header
     this.client.interceptors.request.use((config) => {
       const token = this.getAccessToken();
-      if (token) {
+      if (token && !config.headers.Authorization) {
         config.headers.Authorization = `Bearer ${token}`;
       }
       return config;
@@ -131,6 +133,7 @@ class ApiClient {
           error.response?.status === 401 &&
           original &&
           !original._retry &&
+          !original._skipAuthRefresh &&
           !isAuthEndpoint(original.url)
         ) {
           original._retry = true;
@@ -246,10 +249,19 @@ class ApiClient {
   get = <T>(
     url: string,
     params?: Record<string, unknown>,
-    options?: { signal?: AbortSignal }
+    options?: {
+      signal?: AbortSignal;
+      headers?: Record<string, string>;
+      skipAuthRefresh?: boolean;
+    }
   ) =>
     this.client
-      .get<T>(url, { params, signal: options?.signal })
+      .get<T>(url, {
+        params,
+        signal: options?.signal,
+        headers: options?.headers,
+        _skipAuthRefresh: options?.skipAuthRefresh,
+      } as RetryableRequestConfig)
       .then((r) => r.data);
 
   post = <T>(url: string, data?: unknown) =>

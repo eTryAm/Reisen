@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "@/styles/globals.css";
 import { ReactQueryProvider } from "@/lib/query-provider";
 import { Toaster } from "@/components/ui/Toast";
+import { GoatCounterTracker } from "@/components/analytics/GoatCounterTracker";
 
 export const metadata: Metadata = {
   title: "Reisen – Fast. Reliable. Bike Rides.",
@@ -23,6 +24,7 @@ export default function RootLayout({
     <html lang="en">
       <body className="min-h-screen bg-surface-primary font-sans text-text-primary antialiased">
         <ReactQueryProvider>
+          <GoatCounterTracker />
           {children}
           <Toaster />
         </ReactQueryProvider>

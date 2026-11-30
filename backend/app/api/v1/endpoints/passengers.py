@@ -37,6 +37,7 @@ from app.schemas.passenger import (
 from app.schemas.ride import PaginatedRideHistoryResponse
 from app.services.audit_service import record_audit_log
 from app.services.ride_query_service import get_passenger_ride_history
+from app.services.site_settings_service import get_effective_site_config
 
 router = APIRouter()
 settings = get_settings()
@@ -428,7 +429,10 @@ async def trigger_sos(
         emergency_helplines=[
             EmergencyHelpline(name="National Emergency (India)", number="112"),
             EmergencyHelpline(name="Police", number="100"),
-            EmergencyHelpline(name="Reisen Safety Support", number=settings.SUPPORT_PHONE),
+            EmergencyHelpline(
+                name="Reisen Safety Support",
+                number=(await get_effective_site_config(db)).support_phone,
+            ),
         ],
         recorded_contacts_count=int(contacts_count),
         created_at=alert.created_at,

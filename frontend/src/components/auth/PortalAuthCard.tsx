@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
-  Bike,
   Eye,
   EyeOff,
   Lock,
@@ -14,6 +13,7 @@ import {
   ShieldCheck,
   User,
 } from "lucide-react";
+import { ReisenLogo } from "@/components/shared/ReisenLogo";
 import { Button } from "@/components/ui/Button";
 import {
   Card,
@@ -257,21 +257,14 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
         )}
       >
         <CardHeader className="space-y-3 pb-4 text-center">
-          <div
-            className={cn(
-              "mx-auto flex h-12 w-12 items-center justify-center rounded-2xl shadow-sm",
-              isCaptain ? "bg-slate-900 text-brand-500" : "bg-brand-500 text-white"
-            )}
-          >
-            <Bike className="h-6 w-6" />
+          <div className="mx-auto flex justify-center">
+            <ReisenLogo
+              size="lg"
+              badge={isCaptain ? "Captain Partner" : undefined}
+            />
           </div>
 
           <div>
-            {isCaptain && (
-              <span className="mb-2 inline-block rounded-full bg-brand-100 px-3 py-0.5 text-xs font-semibold text-brand-700">
-                Captain Partner Portal
-              </span>
-            )}
             <CardTitle className="text-2xl font-bold">
               {view === "otp"
                 ? otpStep === "phone"

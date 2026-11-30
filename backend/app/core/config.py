@@ -111,9 +111,12 @@ class Settings(BaseSettings):
                 origins.append(cleaned)
         return origins
 
-    # Support
+    # Support & Public Analytics (GoatCounter)
     SUPPORT_PHONE: str = "+91-9999999999"
     SUPPORT_EMAIL: str = "support@reisen.in"
+    GOATCOUNTER_SITE_CODE: str = ""
+    GOATCOUNTER_API_TOKEN: str = ""
+    ANALYTICS_VIEWER_PASSWORD: str = ""
 
     @property
     def effective_otp_provider(self) -> str:

@@ -89,6 +89,18 @@ def decode_token(token: str) -> dict:
     return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
 
 
+def create_analytics_token(expires_minutes: int = 480) -> str:
+    """Create a short-lived signed token granting read access to /public/analytics/summary."""
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": "analytics_viewer",
+        "exp": now + timedelta(minutes=expires_minutes),
+        "iat": now,
+        "type": "analytics_viewer",
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
 # ─── OTP ──────────────────────────────────────────────────────────────────────
 
 DEV_OTP = "123456"   # Only usable in development environment

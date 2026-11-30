@@ -45,6 +45,7 @@ from app.services.ride_query_service import (
     normalize_ride_status,
     serialize_ride_request,
 )
+from app.services.site_settings_service import get_effective_site_config
 from app.websockets.manager import ws_manager
 
 router = APIRouter()
@@ -475,6 +476,7 @@ async def get_ride_receipt(
         except Exception:
             cancelled_at = None
 
+    site_cfg = await get_effective_site_config(db)
     return RideReceiptResponse(
         request_id=req.id,
         ride_id=ride.id if ride else None,
@@ -499,8 +501,8 @@ async def get_ride_receipt(
         ride_started_at=ride.ride_started_at if ride else None,
         ride_completed_at=ride.ride_completed_at if ride else None,
         cancelled_at=cancelled_at,
-        support_phone=settings.SUPPORT_PHONE,
-        support_email=settings.SUPPORT_EMAIL,
+        support_phone=site_cfg.support_phone,
+        support_email=site_cfg.support_email,
     )
 
 

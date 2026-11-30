@@ -1,7 +1,14 @@
+"use client";
+
 import Link from "next/link";
 import { ArrowLeft, Shield } from "lucide-react";
+import { DEFAULT_SITE_CONFIG, useSiteConfig } from "@/hooks/useSiteConfig";
 
 export default function PrivacyPolicyPage() {
+  const { data: siteConfig } = useSiteConfig();
+  const cfg = siteConfig ?? DEFAULT_SITE_CONFIG;
+  const telHref = `tel:${cfg.support_phone.replace(/[^+\d]/g, "")}`;
+
   return (
     <div className="min-h-screen bg-surface-secondary px-4 py-12">
       <div className="mx-auto max-w-3xl rounded-2xl border border-surface-border bg-white p-8 shadow-sm">
@@ -10,7 +17,7 @@ export default function PrivacyPolicyPage() {
           className="inline-flex items-center gap-1.5 text-sm font-medium text-text-secondary hover:text-brand-600"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to Reisen
+          Back to {cfg.brand_name}
         </Link>
 
         <div className="mt-6 flex items-center gap-3">
@@ -19,7 +26,7 @@ export default function PrivacyPolicyPage() {
           </div>
           <div>
             <h1 className="text-2xl font-bold text-text-primary">Privacy Policy</h1>
-            <p className="text-xs text-text-muted">Reisen Bike Ride Platform</p>
+            <p className="text-xs text-text-muted">{cfg.company_name}</p>
           </div>
         </div>
 
@@ -53,8 +60,21 @@ export default function PrivacyPolicyPage() {
           </h2>
           <p>
             Passengers may delete their account directly from the Profile page at
-            any time. For privacy questions, contact{" "}
-            <span className="font-medium text-text-primary">support@reisen.in</span>.
+            any time. For privacy questions, email{" "}
+            <a
+              href={`mailto:${cfg.support_email}`}
+              className="font-medium text-brand-600 hover:underline"
+            >
+              {cfg.support_email}
+            </a>{" "}
+            or call{" "}
+            <a
+              href={telHref}
+              className="font-medium text-brand-600 hover:underline"
+            >
+              {cfg.support_phone}
+            </a>
+            .
           </p>
         </div>
       </div>

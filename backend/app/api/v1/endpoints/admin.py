@@ -19,6 +19,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rbac import get_accessible_city_ids, require_admin, require_permission, verify_city_access, verify_city_read_access
 from app.core.redis import get_redis
+from app.core.security import hash_password
 from app.models.audit import AdminActionType, AdminActivityLog
 from app.models.captain import Captain, CaptainDocument, CaptainStatus, DocumentStatus
 from app.models.city import City, ServiceZone
@@ -30,6 +31,7 @@ from app.models.user import Role, User, UserProfile, UserType
 from app.schemas.captain import AdminCaptainResponse, CaptainDocumentResponse, CaptainRejectRequest, CaptainResponse, DocumentReviewRequest
 from app.schemas.city import CityCreate, CityDetailResponse
 from app.schemas.passenger import PassengerResponse
+from app.schemas.site_settings import AdminSiteSettingsResponse, AdminSiteSettingsUpdate
 from app.services.audit_service import record_admin_action
 from app.services.city_service import (
     build_city_detail,
@@ -39,6 +41,10 @@ from app.services.city_service import (
 from app.services.notification_service import create_and_push_notification
 from app.services.ride_engine_service import build_captain_detail, get_online_captain_user_ids_in_city
 from app.services.ride_query_service import expire_stale_searching_requests
+from app.services.site_settings_service import (
+    build_admin_site_settings,
+    get_or_create_platform_settings,
+)
 from app.websockets.manager import ws_manager
 
 router = APIRouter()
@@ -1316,3 +1322,104 @@ async def export_reports_csv(
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=reisen_city_report.csv"},
     )
+
+
+# ─── Platform Site Settings, Dynamic Contact & Analytics Configuration ─────────
+
+_SITE_TEXT_FIELDS = (
+    "brand_name",
+    "company_name",
+    "support_phone",
+    "support_email",
+    "hero_badge_text",
+    "hero_title",
+    "hero_subtitle",
+    "footer_tagline",
+    "footer_note",
+)
+
+
+@router.get("/site-settings", response_model=AdminSiteSettingsResponse)
+async def get_admin_site_settings(
+    _current_user: User = Depends(require_permission("admin.manage", global_only=True)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Fetch editable site branding, support contacts, copy, and GoatCounter config (token masked)."""
+    row = await get_or_create_platform_settings(db)
+    return build_admin_site_settings(row)
+
+
+@router.put("/site-settings", response_model=AdminSiteSettingsResponse)
+async def update_admin_site_settings(
+    body: AdminSiteSettingsUpdate,
+    request: Request,
+    current_user: User = Depends(require_permission("admin.manage", global_only=True)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Update dynamic branding, contact details, landing copy, or GoatCounter analytics config."""
+    row = await get_or_create_platform_settings(db)
+    provided = body.model_fields_set
+
+    for field_name in _SITE_TEXT_FIELDS:
+        if field_name in provided:
+            val = getattr(body, field_name)
+            if val is not None:
+                cleaned = val.strip()
+                if not cleaned:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"{field_name} cannot be blank",
+                    )
+                setattr(row, field_name, cleaned)
+
+    if "whatsapp_support_url" in provided:
+        row.whatsapp_support_url = body.whatsapp_support_url
+
+    if "analytics_enabled" in provided and body.analytics_enabled is not None:
+        row.analytics_enabled = body.analytics_enabled
+
+    if "goatcounter_site_code" in provided:
+        row.goatcounter_site_code = body.goatcounter_site_code
+
+    if body.clear_goatcounter_api_token:
+        row.goatcounter_api_token = None
+    elif "goatcounter_api_token" in provided and body.goatcounter_api_token is not None:
+        tok = body.goatcounter_api_token.strip()
+        if tok:
+            row.goatcounter_api_token = tok
+
+    if "analytics_password" in provided and body.analytics_password is not None:
+        pw = body.analytics_password.strip()
+        if pw:
+            if len(pw) < 6:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Analytics password must be at least 6 characters",
+                )
+            row.analytics_password_hash = hash_password(pw)
+
+    row.updated_by = current_user.id
+
+    audit_fields = sorted(
+        k
+        for k in provided
+        if k not in ("goatcounter_api_token", "analytics_password")
+    )
+    if body.goatcounter_api_token:
+        audit_fields.append("goatcounter_api_token_rotated")
+    if body.analytics_password:
+        audit_fields.append("analytics_password_rotated")
+
+    await record_admin_action(
+        db=db,
+        admin_user_id=current_user.id,
+        action_type=AdminActionType.other,
+        description="Updated platform site branding, contact details, or analytics settings",
+        affected_entity_type="platform_settings",
+        affected_entity_id=row.id,
+        metadata={"updated_fields": audit_fields},
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.flush()
+    await db.refresh(row)
+    return build_admin_site_settings(row)

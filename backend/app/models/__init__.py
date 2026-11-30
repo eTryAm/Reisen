@@ -22,6 +22,7 @@ from app.models.promotion import Promotion, PromotionUsage
 from app.models.support import SupportTicket, TicketMessage
 from app.models.notification import Notification, NotificationTemplate
 from app.models.audit import AuditLog, AdminActivityLog
+from app.models.site_settings import PlatformSettings
 
 __all__ = [
     "User", "UserProfile", "Role", "Permission", "UserRole", "RolePermission",
@@ -39,4 +40,5 @@ __all__ = [
     "SupportTicket", "TicketMessage",
     "Notification", "NotificationTemplate",
     "AuditLog", "AdminActivityLog",
+    "PlatformSettings",
 ]

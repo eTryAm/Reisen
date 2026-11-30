@@ -3,7 +3,8 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bike, Clock, Home, LogOut, Shield, User } from "lucide-react";
+import { Clock, Home, LogOut, Shield, User } from "lucide-react";
+import { ReisenLogo } from "@/components/shared/ReisenLogo";
 import { useAuthStore } from "@/store/authStore";
 import { apiClient } from "@/lib/api-client";
 import { useLogout } from "@/hooks/useAuth";
@@ -70,13 +71,8 @@ export default function PassengerLayout({
       {/* Light Top Header */}
       <header className="sticky top-0 z-30 border-b border-surface-border bg-surface-primary">
         <div className="page-container flex h-16 items-center justify-between gap-4">
-          <Link href="/ride" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500 text-white shadow-sm">
-              <Bike className="h-5 w-5" />
-            </div>
-            <span className="text-xl font-extrabold tracking-tight text-brand-500">
-              Reisen
-            </span>
+          <Link href="/ride" className="flex items-center">
+            <ReisenLogo size="md" />
           </Link>
 
           <div className="flex items-center gap-2">

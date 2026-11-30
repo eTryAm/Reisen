@@ -149,11 +149,14 @@ async def _ensure_schema_migrated_on_boot() -> None:
         async with AsyncSessionLocal() as db:
             col_check = await db.execute(
                 text(
-                    "SELECT 1 FROM information_schema.columns "
-                    "WHERE table_name = 'users' AND column_name = 'google_sub'"
+                    "SELECT ("
+                    "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'google_sub')"
+                    " AND "
+                    "to_regclass('public.platform_settings') IS NOT NULL"
+                    ")"
                 )
             )
-            if col_check.scalar_one_or_none() is not None:
+            if col_check.scalar_one_or_none():
                 return
     except Exception:
         return

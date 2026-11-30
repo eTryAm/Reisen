@@ -1,3 +1,5 @@
+"use client";
+
 import Link from "next/link";
 import {
   Bike,
@@ -8,9 +10,13 @@ import {
   ArrowRight,
   Phone,
   Mail,
+  MessageCircle,
+  BarChart3,
   CheckCircle2,
   Navigation,
 } from "lucide-react";
+import { ReisenLogo } from "@/components/shared/ReisenLogo";
+import { DEFAULT_SITE_CONFIG, useSiteConfig } from "@/hooks/useSiteConfig";
 
 const features = [
   {
@@ -64,18 +70,21 @@ const cities = [
 ];
 
 export default function LandingPage() {
+  const { data: siteConfig } = useSiteConfig();
+  const cfg = siteConfig ?? DEFAULT_SITE_CONFIG;
+  const brandTitle =
+    cfg.brand_name.toLowerCase() === "reisen"
+      ? "Reisen"
+      : cfg.brand_name;
+  const telHref = `tel:${cfg.support_phone.replace(/[^+\d]/g, "")}`;
+
   return (
     <div className="flex min-h-screen flex-col bg-surface-primary">
       {/* Top Navbar */}
       <header className="sticky top-0 z-40 border-b border-surface-border/70 bg-white/90 backdrop-blur-md">
         <div className="page-container flex h-16 items-center justify-between">
-          <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500 text-white shadow-sm">
-              <Bike className="h-5 w-5" />
-            </div>
-            <span className="text-xl font-extrabold tracking-tight text-text-primary">
-              Reisen
-            </span>
+          <Link href="/" className="flex items-center">
+            <ReisenLogo brandName={cfg.brand_name} size="md" />
           </Link>
 
           <nav className="hidden items-center gap-8 text-sm font-medium text-text-secondary md:flex">
@@ -118,18 +127,16 @@ export default function LandingPage() {
             <div className="space-y-6">
               <div className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-semibold uppercase tracking-wider text-white backdrop-blur-sm">
                 <Navigation className="h-3.5 w-3.5" />
-                India&apos;s Bike-Only Ride Platform
+                {cfg.hero_badge_text}
               </div>
 
               <h1 className="text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-6xl">
-                Your City. Your Ride.{" "}
-                <span className="text-brand-100">Reisen.</span>
+                {cfg.hero_title}{" "}
+                <span className="text-brand-100">{brandTitle}.</span>
               </h1>
 
               <p className="max-w-xl text-base leading-relaxed text-brand-50 sm:text-lg">
-                Skip gridlock and cut your daily commute in half. Affordable,
-                helmet-safe bike rides across Indian cities — ready in minutes at
-                your doorstep.
+                {cfg.hero_subtitle}
               </p>
 
               <div className="flex flex-wrap items-center gap-4 pt-2">
@@ -335,25 +342,38 @@ export default function LandingPage() {
         <div className="page-container">
           <div className="grid gap-10 md:grid-cols-4">
             <div className="space-y-3 md:col-span-2">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-500 text-white">
-                  <Bike className="h-4 w-4" />
-                </div>
-                <span className="text-lg font-bold text-white">Reisen</span>
+              <div className="flex items-center">
+                <ReisenLogo brandName={cfg.brand_name} size="md" darkSurface />
               </div>
               <p className="max-w-sm text-sm text-slate-400">
-                Fast, reliable, and safe bike-only ride hailing built for Indian
-                cities.
+                {cfg.footer_tagline}
               </p>
               <div className="flex flex-wrap gap-5 pt-2 text-sm text-slate-400">
-                <span className="flex items-center gap-1.5">
+                <a
+                  href={telHref}
+                  className="flex items-center gap-1.5 transition-colors hover:text-brand-300"
+                >
                   <Phone className="h-4 w-4 text-brand-400" />
-                  +91 80 4568 9000
-                </span>
-                <span className="flex items-center gap-1.5">
+                  {cfg.support_phone}
+                </a>
+                <a
+                  href={`mailto:${cfg.support_email}`}
+                  className="flex items-center gap-1.5 transition-colors hover:text-brand-300"
+                >
                   <Mail className="h-4 w-4 text-brand-400" />
-                  support@reisen.in
-                </span>
+                  {cfg.support_email}
+                </a>
+                {cfg.whatsapp_support_url && (
+                  <a
+                    href={cfg.whatsapp_support_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1.5 transition-colors hover:text-brand-300"
+                  >
+                    <MessageCircle className="h-4 w-4 text-brand-400" />
+                    WhatsApp Support
+                  </a>
+                )}
               </div>
             </div>
 
@@ -405,20 +425,36 @@ export default function LandingPage() {
                     Admin Sign In
                   </Link>
                 </li>
+                <li>
+                  <Link
+                    href="/analytics"
+                    className="inline-flex items-center gap-1.5 font-medium text-brand-400 hover:text-brand-300 transition-colors"
+                  >
+                    <BarChart3 className="h-3.5 w-3.5" />
+                    Site Analytics
+                  </Link>
+                </li>
               </ul>
             </div>
           </div>
 
           <div className="mt-10 flex flex-col items-center justify-between gap-4 border-t border-slate-800 pt-6 text-xs text-slate-500 sm:flex-row">
-            <p>© {new Date().getFullYear()} Reisen Mobility Pvt. Ltd. All rights reserved.</p>
-            <div className="flex items-center gap-4">
+            <p>© {new Date().getFullYear()} {cfg.company_name} All rights reserved.</p>
+            <div className="flex flex-wrap items-center justify-center gap-4">
               <Link href="/privacy" className="hover:text-brand-400 transition-colors">
                 Privacy Policy
               </Link>
               <Link href="/terms" className="hover:text-brand-400 transition-colors">
                 Terms
               </Link>
-              <span>Bike-Only Urban Mobility • India</span>
+              <Link
+                href="/analytics"
+                className="inline-flex items-center gap-1 font-medium text-brand-400 hover:text-brand-300 transition-colors"
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                Site Analytics
+              </Link>
+              <span>{cfg.footer_note}</span>
             </div>
           </div>
         </div>

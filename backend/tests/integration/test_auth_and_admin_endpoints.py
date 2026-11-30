@@ -502,3 +502,226 @@ async def test_google_signin_signature_verification_and_mobile_onboarding(
     assert approve_after_mobile.status_code == 200
     assert approve_after_mobile.json()["status"] == "approved"
 
+
+@pytest.mark.asyncio
+async def test_dynamic_site_settings_contacts_and_sos(client, test_db: AsyncSession):
+    role_map = await seed_roles_and_permissions(test_db)
+    sup_admin = User(
+        mobile_number="9900000101",
+        email="supadmin.settings@reisen.in",
+        hashed_password=hash_password("Admin@Reisen123"),
+        user_type=UserType.admin,
+        is_active=True,
+        is_verified=True,
+    )
+    city_admin = User(
+        mobile_number="9900000102",
+        email="cityadmin.settings@reisen.in",
+        hashed_password=hash_password("Admin@Reisen123"),
+        user_type=UserType.admin,
+        is_active=True,
+        is_verified=True,
+    )
+    passenger_user = User(
+        mobile_number="9900000103",
+        user_type=UserType.passenger,
+        is_active=True,
+        is_verified=True,
+    )
+    test_db.add_all([sup_admin, city_admin, passenger_user])
+    await test_db.flush()
+    test_db.add(UserRole(user_id=sup_admin.id, role_id=role_map["Super Admin"].id, city_id=None))
+    test_db.add(UserRole(user_id=city_admin.id, role_id=role_map["City Admin"].id, city_id=None))
+    test_db.add(Passenger(user_id=passenger_user.id))
+    await test_db.commit()
+
+    sup_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(sup_admin.id), extra_claims={'user_type': 'admin'})}"
+    }
+    city_admin_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(city_admin.id), extra_claims={'user_type': 'admin'})}"
+    }
+    pax_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(passenger_user.id), extra_claims={'user_type': 'passenger'})}"
+    }
+
+    # Public site config returns safe defaults before customization
+    pub_default = await client.get("/api/v1/public/site-config")
+    assert pub_default.status_code == 200, pub_default.text
+    d = pub_default.json()
+    assert d["brand_name"] == "reisen"
+    assert "goatcounter_api_token" not in d
+    assert "analytics_password_hash" not in d
+
+    # Only global Super Admin (admin.manage) may read/modify admin site settings
+    assert (await client.get("/api/v1/admin/site-settings", headers=pax_headers)).status_code == 403
+    assert (await client.get("/api/v1/admin/site-settings", headers=city_admin_headers)).status_code == 403
+    assert (await client.get("/api/v1/admin/site-settings", headers=sup_headers)).status_code == 200
+
+    upd = await client.put(
+        "/api/v1/admin/site-settings",
+        json={
+            "brand_name": "reisen",
+            "company_name": "Reisen Urban Mobility Pvt. Ltd.",
+            "support_phone": "+91 98111 22334",
+            "support_email": "help@reisen.in",
+            "whatsapp_support_url": "https://wa.me/919811122334",
+            "hero_title": "Beat Traffic in Minutes.",
+            "footer_tagline": "Safe dynamic bike commutes.",
+            "goatcounter_site_code": "https://reisen.goatcounter.com/",
+            "goatcounter_api_token": "gc_secret_tok_9876",
+            "analytics_password": "Analytics@2026",
+        },
+        headers=sup_headers,
+    )
+    assert upd.status_code == 200, upd.text
+    upd_json = upd.json()
+    assert upd_json["support_phone"] == "+91 98111 22334"
+    assert upd_json["support_email"] == "help@reisen.in"
+    assert upd_json["goatcounter_site_code"] == "https://reisen.goatcounter.com"
+    assert upd_json["has_goatcounter_api_token"] is True
+    assert upd_json["goatcounter_token_hint"] == "••••9876"
+    assert upd_json["has_analytics_password"] is True
+    assert "gc_secret_tok_9876" not in str(upd_json)
+    assert "Analytics@2026" not in str(upd_json)
+
+    # Public config reflects updated contacts & GoatCounter script endpoint without leaking secrets
+    pub_after = await client.get("/api/v1/public/site-config")
+    assert pub_after.status_code == 200
+    after_json = pub_after.json()
+    assert after_json["support_phone"] == "+91 98111 22334"
+    assert after_json["support_email"] == "help@reisen.in"
+    assert after_json["whatsapp_support_url"] == "https://wa.me/919811122334"
+    assert after_json["hero_title"] == "Beat Traffic in Minutes."
+    assert after_json["goatcounter_url"] == "https://reisen.goatcounter.com"
+    assert after_json["analytics_password_configured"] is True
+    assert "gc_secret_tok_9876" not in str(after_json)
+
+    # SOS safety helpline reads updated support_phone dynamically
+    sos_res = await client.post(
+        "/api/v1/passengers/me/sos",
+        json={"latitude": 28.6139, "longitude": 77.2090, "notes": "Dynamic contact check"},
+        headers=pax_headers,
+    )
+    assert sos_res.status_code == 201, sos_res.text
+    helplines = {h["name"]: h["number"] for h in sos_res.json()["emergency_helplines"]}
+    assert helplines["Reisen Safety Support"] == "+91 98111 22334"
+
+
+@pytest.mark.asyncio
+async def test_analytics_unlock_and_goatcounter_summary(client, test_db: AsyncSession, monkeypatch):
+    from app.schemas.site_settings import (
+        AnalyticsBrowserItem,
+        AnalyticsDailyItem,
+        AnalyticsTopPageItem,
+    )
+
+    role_map = await seed_roles_and_permissions(test_db)
+    sup_admin = User(
+        mobile_number="9900000104",
+        email="supadmin.analytics@reisen.in",
+        hashed_password=hash_password("Admin@Reisen123"),
+        user_type=UserType.admin,
+        is_active=True,
+        is_verified=True,
+    )
+    pax_user = User(
+        mobile_number="9900000105",
+        user_type=UserType.passenger,
+        is_active=True,
+        is_verified=True,
+    )
+    test_db.add_all([sup_admin, pax_user])
+    await test_db.flush()
+    test_db.add(UserRole(user_id=sup_admin.id, role_id=role_map["Super Admin"].id, city_id=None))
+    test_db.add(Passenger(user_id=pax_user.id))
+    await test_db.commit()
+
+    sup_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(sup_admin.id), extra_claims={'user_type': 'admin'})}"
+    }
+    pax_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(pax_user.id), extra_claims={'user_type': 'passenger'})}"
+    }
+
+    # Unconfigured summary requires auth first
+    assert (await client.get("/api/v1/public/analytics/summary")).status_code == 401
+    assert (await client.get("/api/v1/public/analytics/summary", headers=pax_headers)).status_code == 403
+
+    # Configure GoatCounter code, token, and analytics viewer password
+    upd = await client.put(
+        "/api/v1/admin/site-settings",
+        json={
+            "goatcounter_site_code": "reisen",
+            "goatcounter_api_token": "gc_api_secret_1234",
+            "analytics_password": "WatchTraffic@99",
+        },
+        headers=sup_headers,
+    )
+    assert upd.status_code == 200, upd.text
+
+    # Wrong password rejected
+    bad_unlock = await client.post(
+        "/api/v1/public/analytics/unlock",
+        json={"password": "wrong-password"},
+    )
+    assert bad_unlock.status_code == 401
+
+    # Valid password issues analytics_viewer JWT
+    ok_unlock = await client.post(
+        "/api/v1/public/analytics/unlock",
+        json={"password": "WatchTraffic@99"},
+    )
+    assert ok_unlock.status_code == 200, ok_unlock.text
+    viewer_token = ok_unlock.json()["access_token"]
+    viewer_headers = {"Authorization": f"Bearer {viewer_token}"}
+
+    async def _fake_fetch_gc(site_base_url: str, api_token: str, days: int = 30):
+        assert site_base_url == "https://reisen.goatcounter.com"
+        assert api_token == "gc_api_secret_1234"
+        assert days == 7
+        return {
+            "connected": True,
+            "error": None,
+            "total_pageviews": 412,
+            "total_visitors": 280,
+            "top_pages": [AnalyticsTopPageItem(path="/", title="Home", count=260)],
+            "browsers": [AnalyticsBrowserItem(name="Chrome", count=210)],
+            "daily_stats": [AnalyticsDailyItem(day="2026-11-30", count=65)],
+        }
+
+    monkeypatch.setattr(
+        "app.api.v1.endpoints.site_settings.fetch_goatcounter_stats",
+        _fake_fetch_gc,
+    )
+
+    summary_res = await client.get(
+        "/api/v1/public/analytics/summary?days=7",
+        headers=viewer_headers,
+    )
+    assert summary_res.status_code == 200, summary_res.text
+    summary = summary_res.json()
+    assert summary["goatcounter_configured"] is True
+    assert summary["goatcounter_api_connected"] is True
+    assert summary["total_pageviews"] == 412
+    assert summary["total_visitors"] == 280
+    assert summary["top_pages"][0]["path"] == "/"
+    assert summary["browsers"][0]["name"] == "Chrome"
+    assert summary["platform_metrics"]["total_passengers"] >= 1
+
+    # Admin token can also access analytics summary directly
+    admin_summary = await client.get(
+        "/api/v1/public/analytics/summary?days=7",
+        headers=sup_headers,
+    )
+    assert admin_summary.status_code == 200
+
+    # Admin can clear stored GoatCounter API token
+    cleared = await client.put(
+        "/api/v1/admin/site-settings",
+        json={"clear_goatcounter_api_token": True},
+        headers=sup_headers,
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["has_goatcounter_api_token"] is False
+

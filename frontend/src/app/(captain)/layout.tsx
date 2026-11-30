@@ -6,7 +6,6 @@ import { usePathname, useRouter } from "next/navigation";
 import * as Switch from "@radix-ui/react-switch";
 import {
   AlertTriangle,
-  Bike,
   Clock,
   FileText,
   IndianRupee,
@@ -17,6 +16,7 @@ import {
 import { cn } from "@/lib/utils";
 import { CaptainStatusIndicator } from "@/components/shared/CaptainStatusIndicator";
 import { NotificationBell } from "@/components/shared/NotificationBell";
+import { ReisenLogo } from "@/components/shared/ReisenLogo";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { apiClient } from "@/lib/api-client";
 import { useLogout } from "@/hooks/useAuth";
@@ -119,18 +119,10 @@ export default function CaptainLayout({
     <div className="flex min-h-screen bg-surface-secondary pb-16 lg:pb-0">
       {/* Dark Desktop Sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col bg-slate-950 text-slate-200 lg:flex">
-        <div className="flex h-16 items-center gap-2.5 border-b border-slate-800 px-6">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500 text-white">
-            <Bike className="h-5 w-5" />
-          </div>
-          <div>
-            <span className="text-lg font-extrabold tracking-tight text-white">
-              Reisen
-            </span>
-            <span className="ml-2 rounded bg-brand-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-brand-400">
-              Captain
-            </span>
-          </div>
+        <div className="flex h-16 items-center border-b border-slate-800 px-6">
+          <Link href="/captain">
+            <ReisenLogo size="sm" badge="Captain" darkSurface />
+          </Link>
         </div>
 
         {/* Online/Offline Toggle */}
@@ -217,11 +209,8 @@ export default function CaptainLayout({
       <div className="flex flex-1 flex-col min-w-0">
         {/* Mobile Top Bar */}
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-surface-border bg-slate-950 px-4 text-white lg:hidden">
-          <Link href="/captain" className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-500 text-white">
-              <Bike className="h-4 w-4" />
-            </div>
-            <span className="text-lg font-bold">Reisen Captain</span>
+          <Link href="/captain" className="flex items-center">
+            <ReisenLogo size="sm" badge="Captain" darkSurface />
           </Link>
 
           <div className="flex items-center gap-3">

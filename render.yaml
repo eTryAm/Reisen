@@ -59,3 +59,9 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_ID
         sync: false # Google OAuth 2.0 Web Client ID for Continue with Google
+      - key: GOATCOUNTER_SITE_CODE
+        sync: false # Optional GoatCounter subdomain/code (can also set in Admin -> Site & Analytics)
+      - key: GOATCOUNTER_API_TOKEN
+        sync: false # GoatCounter API token with Stats read permission
+      - key: ANALYTICS_VIEWER_PASSWORD
+        sync: false # Optional password fallback for /analytics footer portal

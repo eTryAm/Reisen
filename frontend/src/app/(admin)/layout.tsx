@@ -15,6 +15,7 @@ import {
   LogOut,
   MapPin,
   Receipt,
+  Settings,
   Shield,
   Tag,
   Users,
@@ -24,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/Badge";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { NotificationBell } from "@/components/shared/NotificationBell";
+import { ReisenLogo } from "@/components/shared/ReisenLogo";
 import { useCurrentUser, useLogout } from "@/hooks/useAuth";
 import { apiClient } from "@/lib/api-client";
 import { useAdminCities } from "@/hooks/useAdmin";
@@ -66,6 +68,7 @@ const navSections = [
       { href: "/admin/support", label: "Support", icon: HeadphonesIcon },
       { href: "/admin/notifications", label: "Notifications", icon: Bell },
       { href: "/admin/roles", label: "Roles & Reports", icon: Shield },
+      { href: "/admin/settings", label: "Site & Analytics", icon: Settings },
     ],
   },
 ];
@@ -132,13 +135,8 @@ export default function AdminLayout({
       {/* Full Sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-800 bg-slate-950 text-slate-300 lg:flex">
         <div className="flex h-16 items-center justify-between border-b border-slate-800 px-5">
-          <Link href="/admin" className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-500 text-white">
-              <Bike className="h-4 w-4" />
-            </div>
-            <span className="text-lg font-extrabold tracking-tight text-white">
-              Reisen
-            </span>
+          <Link href="/admin" className="flex items-center">
+            <ReisenLogo size="sm" badge="Admin" darkSurface />
           </Link>
           <Badge variant="brand" className="text-[10px] uppercase tracking-wider">
             Admin
@@ -208,11 +206,8 @@ export default function AdminLayout({
         {/* Top Header */}
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-surface-border bg-surface-primary px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
-            <Link href="/admin" className="flex items-center gap-2 lg:hidden">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-500 text-white">
-                <Bike className="h-4 w-4" />
-              </div>
-              <span className="font-bold text-text-primary">Reisen Admin</span>
+            <Link href="/admin" className="flex items-center lg:hidden">
+              <ReisenLogo size="sm" badge="Admin" />
             </Link>
             <div className="hidden items-center gap-2 text-sm text-text-secondary sm:flex">
               <CreditCard className="h-4 w-4 text-brand-500" />
