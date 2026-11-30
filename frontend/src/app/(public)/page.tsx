@@ -16,7 +16,12 @@ import {
   Navigation,
 } from "lucide-react";
 import { ReisenLogo } from "@/components/shared/ReisenLogo";
-import { DEFAULT_SITE_CONFIG, useSiteConfig } from "@/hooks/useSiteConfig";
+import { PwaInstallButton } from "@/components/shared/PwaManager";
+import {
+  DEFAULT_SITE_CONFIG,
+  usePublicServiceCities,
+  useSiteConfig,
+} from "@/hooks/useSiteConfig";
 
 const features = [
   {
@@ -60,30 +65,24 @@ const steps = [
   },
 ];
 
-const cities = [
-  { name: "Delhi NCR", status: "Active" },
-  { name: "Mumbai", status: "Active" },
-  { name: "Hyderabad", status: "Active" },
-  { name: "Pune", status: "Active" },
-  { name: "Jaipur", status: "Active" },
-  { name: "Lucknow", status: "Active" },
-];
-
 export default function LandingPage() {
   const { data: siteConfig } = useSiteConfig();
+  const { data: serviceCities, isLoading: citiesLoading } = usePublicServiceCities();
   const cfg = siteConfig ?? DEFAULT_SITE_CONFIG;
   const brandTitle =
     cfg.brand_name.toLowerCase() === "reisen"
       ? "Reisen"
       : cfg.brand_name;
   const telHref = `tel:${cfg.support_phone.replace(/[^+\d]/g, "")}`;
+  const citiesList = serviceCities ?? [];
+  const activeCityCount = citiesList.filter((c) => c.status === "Active").length;
 
   return (
     <div className="flex min-h-screen flex-col bg-surface-primary">
       {/* Top Navbar */}
       <header className="sticky top-0 z-40 border-b border-surface-border/70 bg-white/90 backdrop-blur-md">
         <div className="page-container flex h-16 items-center justify-between">
-          <Link href="/" className="flex items-center">
+          <Link href="/" className="flex items-center no-underline">
             <ReisenLogo brandName={cfg.brand_name} size="md" />
           </Link>
 
@@ -100,6 +99,7 @@ export default function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-3">
+            <PwaInstallButton />
             <Link
               href="/captain"
               className="hidden rounded-lg px-3.5 py-2 text-sm font-medium text-text-secondary transition-colors hover:bg-surface-tertiary hover:text-text-primary sm:inline-flex"
@@ -292,11 +292,15 @@ export default function LandingPage() {
                     City Network
                   </span>
                   <h2 className="mt-2 text-2xl font-bold text-text-primary sm:text-3xl">
-                    Currently serving select cities in India. Expanding soon.
+                    {activeCityCount > 0
+                      ? `Currently serving ${activeCityCount} ${
+                          activeCityCount === 1 ? "city" : "cities"
+                        } in India. Expanding soon.`
+                      : "Currently serving select cities in India. Expanding soon."}
                   </h2>
                   <p className="mt-2 max-w-xl text-sm text-text-secondary">
                     Operating in full compliance with state aggregator guidelines
-                    and verified service zones.
+                    and live verified service zones configured by operations.
                   </p>
                 </div>
                 <Link
@@ -308,30 +312,83 @@ export default function LandingPage() {
                 </Link>
               </div>
 
-              <div className="mt-8 grid gap-4 sm:grid-cols-2 md:grid-cols-3">
-                {cities.map((city) => (
-                  <div
-                    key={city.name}
-                    className="flex items-center justify-between rounded-xl border border-surface-border bg-surface-primary px-5 py-4"
-                  >
-                    <div className="flex items-center gap-3">
-                      <MapPin className="h-4 w-4 text-brand-500" />
-                      <span className="font-semibold text-text-primary">
-                        {city.name}
-                      </span>
-                    </div>
-                    <span
-                      className={
-                        city.status === "Active"
-                          ? "rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800"
-                          : "rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800"
-                      }
+              {citiesLoading && !serviceCities ? (
+                <div className="mt-8 grid gap-4 sm:grid-cols-2 md:grid-cols-3">
+                  {[1, 2, 3].map((idx) => (
+                    <div
+                      key={idx}
+                      className="h-24 animate-pulse rounded-xl border border-surface-border bg-surface-primary/70 p-5"
+                    />
+                  ))}
+                </div>
+              ) : citiesList.length === 0 ? (
+                <div className="mt-8 rounded-xl border border-dashed border-surface-border bg-surface-primary px-6 py-8 text-center text-sm text-text-secondary">
+                  Operational cities are being updated. Please check back shortly or apply as a Captain partner.
+                </div>
+              ) : (
+                <div className="mt-8 grid gap-4 sm:grid-cols-2 md:grid-cols-3">
+                  {citiesList.map((city) => (
+                    <div
+                      key={city.id}
+                      className="flex flex-col justify-between gap-3 rounded-xl border border-surface-border bg-surface-primary px-5 py-4 shadow-sm"
                     >
-                      {city.status}
-                    </span>
-                  </div>
-                ))}
-              </div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5">
+                          <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
+                          <div>
+                            <p className="font-semibold leading-snug text-text-primary">
+                              {city.name}
+                            </p>
+                            <p className="text-xs text-text-muted">{city.state}</p>
+                          </div>
+                        </div>
+                        <span
+                          className={
+                            city.status === "Active"
+                              ? "shrink-0 rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800"
+                              : "shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800"
+                          }
+                        >
+                          {city.status}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5 border-t border-surface-border/70 pt-2.5">
+                        {city.active_areas.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {city.active_areas.slice(0, 3).map((area) => (
+                              <span
+                                key={area}
+                                className="rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700"
+                              >
+                                {area}
+                              </span>
+                            ))}
+                            {city.active_areas.length > 3 && (
+                              <span className="text-[11px] font-medium text-text-muted">
+                                +{city.active_areas.length - 3} more areas
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-text-muted">
+                            {city.status === "Active"
+                              ? "Service zone check active at booking"
+                              : "Service zones onboarding soon"}
+                          </p>
+                        )}
+
+                        {city.operating_hours_start && city.operating_hours_end && (
+                          <p className="flex items-center gap-1 text-[11px] text-text-muted">
+                            <Clock className="h-3 w-3" />
+                            Hours: {city.operating_hours_start} – {city.operating_hours_end}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </section>

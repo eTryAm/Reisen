@@ -22,6 +22,7 @@ from app.schemas.site_settings import (
     AnalyticsSummaryResponse,
     AnalyticsUnlockRequest,
     AnalyticsUnlockResponse,
+    PublicServiceCityItem,
     PublicSiteConfigResponse,
 )
 from app.services.site_settings_service import (
@@ -29,6 +30,7 @@ from app.services.site_settings_service import (
     fetch_goatcounter_stats,
     get_effective_site_config,
     get_or_create_platform_settings,
+    list_public_service_cities,
     resolve_goatcounter_url,
 )
 
@@ -112,6 +114,12 @@ async def _require_analytics_access(
 async def get_public_site_config(db: AsyncSession = Depends(get_db)):
     """Return dynamic branding, support contact details, landing copy, and public GoatCounter endpoint."""
     return await get_effective_site_config(db)
+
+
+@router.get("/service-cities", response_model=list[PublicServiceCityItem])
+async def get_public_service_cities(db: AsyncSession = Depends(get_db)):
+    """Return live operational & newly planned cities with active service areas for user UI."""
+    return await list_public_service_cities(db)
 
 
 @router.post("/analytics/unlock", response_model=AnalyticsUnlockResponse)

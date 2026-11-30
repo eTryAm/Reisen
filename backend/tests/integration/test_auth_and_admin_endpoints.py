@@ -725,3 +725,125 @@ async def test_analytics_unlock_and_goatcounter_summary(client, test_db: AsyncSe
     assert cleared.status_code == 200
     assert cleared.json()["has_goatcounter_api_token"] is False
 
+
+@pytest.mark.asyncio
+async def test_public_service_cities_syncs_with_admin_changes(client, test_db: AsyncSession):
+    from datetime import datetime, timezone
+    from app.models.city import City, ServiceZone, ZoneType
+
+    role_map = await seed_roles_and_permissions(test_db)
+    sup_admin = User(
+        mobile_number="9900000106",
+        email="supadmin.cities@reisen.in",
+        hashed_password=hash_password("Admin@Reisen123"),
+        user_type=UserType.admin,
+        is_active=True,
+        is_verified=True,
+    )
+    test_db.add(sup_admin)
+    await test_db.flush()
+    test_db.add(UserRole(user_id=sup_admin.id, role_id=role_map["Super Admin"].id, city_id=None))
+
+    now_utc = datetime.now(timezone.utc)
+    indore = City(
+        name="Indore",
+        state="Madhya Pradesh",
+        slug="indore",
+        is_active=True,
+        is_operationally_authorized=True,
+        authorized_at=now_utc,
+        operating_hours_start="06:00",
+        operating_hours_end="23:00",
+    )
+    bhopal = City(
+        name="Bhopal",
+        state="Madhya Pradesh",
+        slug="bhopal",
+        is_active=False,
+        is_operationally_authorized=False,
+        authorized_at=None,
+    )
+    paused_delhi = City(
+        name="Delhi NCR",
+        state="Delhi",
+        slug="delhi-ncr",
+        is_active=False,
+        is_operationally_authorized=True,
+        authorized_at=now_utc,
+    )
+    test_db.add_all([indore, bhopal, paused_delhi])
+    await test_db.flush()
+
+    z_active = ServiceZone(
+        city_id=indore.id,
+        name="Vijay Nagar",
+        slug="vijay-nagar",
+        is_active=True,
+        allows_pickup=True,
+        allows_dropoff=True,
+        zone_type=ZoneType.standard,
+    )
+    z_restricted = ServiceZone(
+        city_id=indore.id,
+        name="Airport Restricted",
+        slug="airport-restricted",
+        is_active=True,
+        allows_pickup=False,
+        allows_dropoff=False,
+        zone_type=ZoneType.restricted,
+    )
+    z_paused = ServiceZone(
+        city_id=indore.id,
+        name="Rajwada Paused",
+        slug="rajwada-paused",
+        is_active=False,
+        allows_pickup=True,
+        allows_dropoff=True,
+        zone_type=ZoneType.standard,
+    )
+    test_db.add_all([z_active, z_restricted, z_paused])
+    await test_db.commit()
+
+    sup_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(sup_admin.id), extra_claims={'user_type': 'admin'})}"
+    }
+
+    res1 = await client.get("/api/v1/public/service-cities")
+    assert res1.status_code == 200, res1.text
+    items1 = res1.json()
+    names1 = [item["name"] for item in items1]
+    assert "Indore" in names1
+    assert "Bhopal" in names1
+    assert "Delhi NCR" not in names1
+
+    indore_item = next(item for item in items1 if item["name"] == "Indore")
+    assert indore_item["status"] == "Active"
+    assert indore_item["active_areas"] == ["Vijay Nagar"]
+    assert indore_item["operating_hours_start"] == "06:00"
+    assert indore_item["operating_hours_end"] == "23:00"
+
+    bhopal_item = next(item for item in items1 if item["name"] == "Bhopal")
+    assert bhopal_item["status"] == "Coming Soon"
+
+    # Admin pauses Indore -> disappears from currently serving cities immediately
+    deact = await client.post(
+        f"/api/v1/cities/{indore.id}/deactivate",
+        headers=sup_headers,
+    )
+    assert deact.status_code == 200, deact.text
+    res2 = await client.get("/api/v1/public/service-cities")
+    assert res2.status_code == 200
+    assert all(item["name"] != "Indore" for item in res2.json())
+
+    # Admin re-activates Indore -> reappears immediately with active areas
+    act = await client.post(
+        f"/api/v1/cities/{indore.id}/activate",
+        headers=sup_headers,
+    )
+    assert act.status_code == 200, act.text
+    res3 = await client.get("/api/v1/public/service-cities")
+    assert res3.status_code == 200
+    indore_back = next(item for item in res3.json() if item["name"] == "Indore")
+    assert indore_back["status"] == "Active"
+    assert indore_back["active_areas"] == ["Vijay Nagar"]
+

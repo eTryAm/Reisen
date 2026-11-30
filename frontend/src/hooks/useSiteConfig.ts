@@ -21,6 +21,20 @@ export interface PublicSiteConfig {
   analytics_password_configured: boolean;
 }
 
+export interface PublicServiceCity {
+  id: string;
+  name: string;
+  state: string;
+  slug: string;
+  status: "Active" | "Coming Soon";
+  is_active: boolean;
+  is_operationally_authorized: boolean;
+  operating_hours_start: string | null;
+  operating_hours_end: string | null;
+  active_areas: string[];
+  active_zones_count: number;
+}
+
 export interface AdminSiteSettings extends PublicSiteConfig {
   goatcounter_site_code: string | null;
   has_goatcounter_api_token: boolean;
@@ -110,6 +124,16 @@ export function useSiteConfig() {
     queryFn: () => apiClient.get<PublicSiteConfig>("/public/site-config"),
     placeholderData: DEFAULT_SITE_CONFIG,
     staleTime: 60_000,
+    retry: 1,
+  });
+}
+
+export function usePublicServiceCities() {
+  return useQuery<PublicServiceCity[]>({
+    queryKey: ["public", "service-cities"],
+    queryFn: () => apiClient.get<PublicServiceCity[]>("/public/service-cities"),
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
     retry: 1,
   });
 }

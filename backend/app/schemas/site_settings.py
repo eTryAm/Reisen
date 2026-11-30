@@ -140,3 +140,17 @@ class AnalyticsSummaryResponse(BaseModel):
     browsers: List[AnalyticsBrowserItem] = []
     daily_stats: List[AnalyticsDailyItem] = []
     platform_metrics: dict[str, Any] = {}
+
+
+class PublicServiceCityItem(BaseModel):
+    id: str
+    name: str
+    state: str
+    slug: str
+    status: str
+    is_active: bool
+    is_operationally_authorized: bool
+    operating_hours_start: Optional[str] = None
+    operating_hours_end: Optional[str] = None
+    active_areas: List[str] = []
+    active_zones_count: int = 0

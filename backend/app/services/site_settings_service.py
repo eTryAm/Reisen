@@ -4,12 +4,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.models.captain import Captain, CaptainStatus
-from app.models.city import City
+from app.models.city import City, ServiceZone, ZoneType
 from app.models.passenger import Passenger
 from app.models.ride import RideRequest
 from app.models.site_settings import PlatformSettings
@@ -18,6 +18,7 @@ from app.schemas.site_settings import (
     AnalyticsBrowserItem,
     AnalyticsDailyItem,
     AnalyticsTopPageItem,
+    PublicServiceCityItem,
     PublicSiteConfigResponse,
     normalize_goatcounter_site_code,
 )
@@ -290,3 +291,72 @@ async def fetch_goatcounter_stats(
         "browsers": browsers,
         "daily_stats": daily_stats,
     }
+
+
+async def list_public_service_cities(db: AsyncSession) -> list[PublicServiceCityItem]:
+    """Return live operational cities and their active non-restricted service areas."""
+    cities = (
+        await db.execute(
+            select(City)
+            .where(City.deleted_at.is_(None))
+            .order_by(City.name.asc())
+        )
+    ).scalars().all()
+
+    if not cities:
+        return []
+
+    city_ids = [c.id for c in cities]
+    zone_rows = (
+        await db.execute(
+            select(ServiceZone.city_id, ServiceZone.name)
+            .where(
+                ServiceZone.city_id.in_(city_ids),
+                ServiceZone.deleted_at.is_(None),
+                ServiceZone.is_active.is_(True),
+                ServiceZone.zone_type != ZoneType.restricted,
+                or_(
+                    ServiceZone.allows_pickup.is_(True),
+                    ServiceZone.allows_dropoff.is_(True),
+                ),
+            )
+            .order_by(ServiceZone.name.asc())
+        )
+    ).all()
+
+    areas_by_city: dict[Any, list[str]] = {}
+    for cid, zname in zone_rows:
+        areas_by_city.setdefault(cid, []).append(zname)
+
+    active_items: list[PublicServiceCityItem] = []
+    upcoming_items: list[PublicServiceCityItem] = []
+
+    for c in cities:
+        is_operational = bool(c.is_active and c.is_operationally_authorized)
+        is_newly_planned = bool(
+            not c.is_active and not c.is_operationally_authorized and c.authorized_at is None
+        )
+        if not is_operational and not is_newly_planned:
+            # Paused or revoked by admin -> do not advertise as currently serving
+            continue
+
+        areas = areas_by_city.get(c.id, [])
+        item = PublicServiceCityItem(
+            id=str(c.id),
+            name=c.name,
+            state=c.state,
+            slug=c.slug,
+            status="Active" if is_operational else "Coming Soon",
+            is_active=bool(c.is_active),
+            is_operationally_authorized=bool(c.is_operationally_authorized),
+            operating_hours_start=c.operating_hours_start,
+            operating_hours_end=c.operating_hours_end,
+            active_areas=areas,
+            active_zones_count=len(areas),
+        )
+        if is_operational:
+            active_items.append(item)
+        else:
+            upcoming_items.append(item)
+
+    return [*active_items, *upcoming_items]

@@ -90,6 +90,8 @@ export function useCreateCity() {
       apiClient.post<City>("/admin/cities", payload),
     onSuccess: (city) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       toast.success(
         `${city.name} created`,
         "Complete the 7 compliance checks before authorizing operations."
@@ -121,6 +123,7 @@ export function useQuickLaunchCity() {
     onSuccess: (city) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "zones"] });
       queryClient.invalidateQueries({ queryKey: ["public", "zones"] });
       toast.success(
@@ -142,6 +145,7 @@ export function useLaunchPresetCities() {
     onSuccess: (cities) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "zones"] });
       queryClient.invalidateQueries({ queryKey: ["public", "zones"] });
       toast.success(
@@ -164,6 +168,7 @@ export function useQuickApproveCompliance() {
     onSuccess: (city) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       queryClient.invalidateQueries({
         queryKey: ["admin", "city", city.id, "compliance"],
       });
@@ -191,6 +196,8 @@ export function useAutoMetroZone() {
       }),
     onSuccess: (city) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "zones"] });
       queryClient.invalidateQueries({ queryKey: ["public", "zones"] });
       toast.success(
@@ -227,6 +234,8 @@ export function useUpdateCity() {
     }) => apiClient.put<City>(`/cities/${cityId}`, payload),
     onSuccess: (city) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       queryClient.invalidateQueries({
         queryKey: ["admin", "city", city.id, "performance"],
       });
@@ -246,6 +255,8 @@ export function useActivateCity() {
       apiClient.post<City>(`/cities/${cityId}/activate`),
     onSuccess: (city) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       toast.success(`${city.name} is now active`);
     },
     onError: (err) => {
@@ -262,6 +273,8 @@ export function useDeactivateCity() {
       apiClient.post<City>(`/cities/${cityId}/deactivate`),
     onSuccess: (city) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       toast.info(`${city.name} paused`);
     },
     onError: (err) => {
@@ -286,6 +299,8 @@ export function useAuthorizeCity() {
       }),
     onSuccess: (city) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       queryClient.invalidateQueries({
         queryKey: ["admin", "city", city.id, "compliance"],
       });
@@ -310,6 +325,8 @@ export function useRevokeCityAuthorization() {
       apiClient.post<City>(`/cities/${cityId}/revoke-authorization`),
     onSuccess: (city) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       toast.warning(
         `Authorization revoked for ${city.name}`,
         "City has been deactivated immediately."
@@ -663,7 +680,9 @@ export function useCreateZone() {
       apiClient.post<ServiceZone>("/zones", payload),
     onSuccess: (zone) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "zones"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "zones"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       queryClient.invalidateQueries({
         queryKey: ["admin", "zones", "availability"],
       });
@@ -701,7 +720,9 @@ export function useUpdateZone() {
     }) => apiClient.put<ServiceZone>(`/zones/${zoneId}`, payload),
     onSuccess: (zone) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "zones"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "zones"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       toast.success(`Zone "${zone.name}" updated`);
     },
     onError: (err) => {
@@ -718,7 +739,9 @@ export function useDeleteZone() {
       apiClient.delete<{ message?: string }>(`/zones/${zoneId}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin", "zones"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "zones"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
+      queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
       toast.info("Service zone deleted");
     },
     onError: (err) => {

@@ -1,13 +1,45 @@
 {
-  "name": "Reisen Captain",
-  "short_name": "Reisen",
-  "description": "Reisen bike ride captain app",
-  "start_url": "/captain",
+  "id": "/",
+  "name": "Reisen — Fast Bike Rides",
+  "short_name": "reisen",
+  "description": "Fast, reliable, and helmet-safe bike rides across Indian cities.",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#ffffff",
   "theme_color": "#f97316",
+  "categories": ["travel", "navigation", "transportation"],
   "icons": [
-    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Book a Bike Ride",
+      "short_name": "Book Ride",
+      "url": "/ride"
+    },
+    {
+      "name": "Captain Portal",
+      "short_name": "Captain",
+      "url": "/captain"
+    }
   ]
 }

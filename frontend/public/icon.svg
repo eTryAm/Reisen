@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="reisen">
+  <defs>
+    <linearGradient id="reisen-saffron" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ff8426" />
+      <stop offset="50%" stop-color="#f97316" />
+      <stop offset="100%" stop-color="#ea580c" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#reisen-saffron)" />
+  <rect
+    x="10"
+    y="10"
+    width="492"
+    height="492"
+    rx="102"
+    fill="none"
+    stroke="#ffffff"
+    stroke-opacity="0.22"
+    stroke-width="8"
+  />
+  <text
+    x="256"
+    y="290"
+    text-anchor="middle"
+    font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+    font-size="132"
+    font-weight="900"
+    letter-spacing="-5"
+    fill="#ffffff"
+  >
+    reisen
+  </text>
+</svg>

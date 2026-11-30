@@ -273,7 +273,8 @@ export function useActiveCities() {
   return useQuery({
     queryKey: ["public", "cities"],
     queryFn: () => apiClient.get<City[]>("/cities"),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
     retry: 1,
   });
 }
@@ -286,7 +287,8 @@ export function useActiveZones(cityId?: string | null) {
         is_active: true,
         ...(cityId ? { city_id: cityId } : {}),
       }),
-    staleTime: 2 * 60 * 1000,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
     retry: 1,
   });
 }
