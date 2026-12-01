@@ -191,6 +191,23 @@ async def build_captain_detail(
     elif not (city_row.is_active and city_row.is_operationally_authorized):
         online_block_reason = f"City '{city_row.name}' is currently inactive or unauthorized."
 
+    doc_types_present = {
+        (d.document_type.value if hasattr(d.document_type, "value") else str(d.document_type))
+        for d in docs
+        if (d.status.value if hasattr(d.status, "value") else str(d.status)) != DocumentStatus.rejected.value
+    }
+    has_aadhaar = "aadhaar_front" in doc_types_present and "aadhaar_back" in doc_types_present
+    has_dl = "driving_license_front" in doc_types_present
+    has_no_dl_declaration = (
+        not captain.has_driving_license
+        and bool(captain.no_license_sanction)
+        and bool(captain.no_license_statement)
+        and bool(captain.kyc_declaration_accepted)
+    )
+    kyc_complete = bool(
+        has_aadhaar and captain.kyc_declaration_accepted and (has_dl or has_no_dl_declaration)
+    )
+
     base_kwargs = dict(
         id=captain.id,
         user_id=captain.user_id,
@@ -210,6 +227,14 @@ async def build_captain_detail(
         rating_average=captain.rating_average,
         rating_count=captain.rating_count,
         online_block_reason=online_block_reason,
+        has_driving_license=captain.has_driving_license,
+        no_license_sanction=captain.no_license_sanction,
+        no_license_statement=captain.no_license_statement,
+        kyc_declaration_accepted=captain.kyc_declaration_accepted,
+        kyc_declaration_text=captain.kyc_declaration_text,
+        kyc_declaration_accepted_at=captain.kyc_declaration_accepted_at,
+        kyc_declaration_ip=captain.kyc_declaration_ip,
+        kyc_complete=kyc_complete,
         documents=[CaptainDocumentResponse.model_validate(d) for d in docs],
         vehicles=[VehicleResponse.model_validate(v) for v in vehicles],
         created_at=captain.created_at,

@@ -154,6 +154,10 @@ async def _ensure_schema_migrated_on_boot() -> None:
                     " AND "
                     "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'platform_settings' AND column_name = 'commission_upi_id')"
                     " AND "
+                    "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'captain_documents' AND column_name = 'file_data')"
+                    " AND "
+                    "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'captains' AND column_name = 'kyc_declaration_accepted')"
+                    " AND "
                     "to_regclass('public.weekly_commission_dispatches') IS NOT NULL"
                     ")"
                 )

@@ -5,10 +5,15 @@ import {
   AlertTriangle,
   Bike,
   Check,
+  CheckCircle2,
+  Download,
+  ExternalLink,
   Eye,
   FileText,
   RefreshCw,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   ShieldOff,
   X,
 } from "lucide-react";
@@ -31,24 +36,17 @@ import {
 import { toast } from "@/components/ui/Toast";
 import { apiClient } from "@/lib/api-client";
 import { useAdminScopeStore } from "@/store/adminScopeStore";
-import { Captain, CaptainStatus } from "@/types";
+import { Captain, CaptainDocument, CaptainStatus } from "@/types";
 
-async function openCaptainDocumentFile(captainId: string, docId: string) {
-  try {
-    const blob = await apiClient.getBlob(
-      `/admin/captains/${captainId}/documents/${docId}/file`
-    );
-    const url = URL.createObjectURL(blob);
-    window.open(url, "_blank", "noopener,noreferrer");
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  } catch (err) {
-    toast.error(
-      extractApiErrorMessage(
-        err,
-        "Uploaded file is not available on disk (may be a seeded record)."
-      )
-    );
-  }
+function getDocumentByType(cap: Captain | null | undefined, docType: string) {
+  return cap?.documents?.find((d) => d.document_type === docType) ?? null;
+}
+
+function formatFileSize(bytes?: number | null): string | null {
+  if (!bytes || bytes <= 0) return null;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 const statusVariant: Record<CaptainStatus, BadgeProps["variant"]> = {
@@ -94,6 +92,67 @@ export default function AdminCaptainsPage() {
   const [viewTargetId, setViewTargetId] = React.useState<string | null>(null);
   const [docRejectId, setDocRejectId] = React.useState<string | null>(null);
   const [docRejectReason, setDocRejectReason] = React.useState("");
+  const [previewFile, setPreviewFile] = React.useState<{
+    title: string;
+    fileName: string;
+    url: string;
+    mimeType: string;
+  } | null>(null);
+  const [previewLoadingId, setPreviewLoadingId] = React.useState<string | null>(
+    null
+  );
+
+  const closePreview = React.useCallback(() => {
+    setPreviewFile((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (previewFile?.url) {
+        URL.revokeObjectURL(previewFile.url);
+      }
+    };
+  }, [previewFile]);
+
+  const handleViewDocument = async (
+    captainId: string,
+    doc: CaptainDocument
+  ) => {
+    setPreviewLoadingId(doc.id);
+    try {
+      const blob = await apiClient.getBlob(
+        `/admin/captains/${captainId}/documents/${doc.id}/file`
+      );
+      const resolvedMime =
+        doc.mime_type || blob.type || "application/octet-stream";
+      const typedBlob =
+        blob.type === resolvedMime
+          ? blob
+          : new Blob([blob], { type: resolvedMime });
+      const url = URL.createObjectURL(typedBlob);
+      setPreviewFile((prev) => {
+        if (prev?.url) URL.revokeObjectURL(prev.url);
+        return {
+          title: doc.document_type.replace(/_/g, " "),
+          fileName: doc.file_name || "document",
+          url,
+          mimeType: resolvedMime,
+        };
+      });
+    } catch (err) {
+      toast.error(
+        extractApiErrorMessage(
+          err,
+          "Unable to load document preview. Ask the captain to re-upload this file."
+        )
+      );
+    } finally {
+      setPreviewLoadingId(null);
+    }
+  };
 
   const captains = React.useMemo(
     () => captainsQuery.data ?? [],
@@ -300,18 +359,34 @@ export default function AdminCaptainsPage() {
                         </Badge>
                       </td>
                       <td className="px-5 py-4">
-                        <Badge
-                          variant={
-                            cap.documents_status === "approved"
-                              ? "success"
-                              : cap.documents_status === "rejected"
-                              ? "error"
-                              : "info"
-                          }
-                        >
-                          {cap.documents_status?.replace("_", " ") ??
-                            `${cap.documents?.length ?? 0} docs`}
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge
+                            variant={
+                              cap.documents_status === "approved"
+                                ? "success"
+                                : cap.documents_status === "rejected"
+                                ? "error"
+                                : "info"
+                            }
+                          >
+                            {cap.documents_status?.replace("_", " ") ??
+                              `${cap.documents?.length ?? 0} docs`}
+                          </Badge>
+                          {cap.has_driving_license === false && (
+                            <Badge
+                              variant={
+                                cap.kyc_declaration_accepted
+                                  ? "warning"
+                                  : "error"
+                              }
+                            >
+                              No DL •{" "}
+                              {cap.kyc_declaration_accepted
+                                ? "Declared"
+                                : "No Decl"}
+                            </Badge>
+                          )}
+                        </div>
                       </td>
                       <td className="px-5 py-4 font-medium">
                         {cap.rating_average.toFixed(1)} ★
@@ -406,10 +481,79 @@ export default function AdminCaptainsPage() {
         }?`}
       >
         <div className="space-y-4">
+          {approveTarget && (
+            <div className="rounded-xl border border-surface-border bg-surface-secondary/60 p-3.5 text-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-text-primary uppercase tracking-wider">
+                  KYC Verification Summary
+                </span>
+                <Badge variant={approveTarget.kyc_complete ? "success" : "warning"}>
+                  {approveTarget.kyc_complete ? "Checklist Complete" : "Incomplete KYC"}
+                </Badge>
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="rounded-lg bg-surface-primary px-2.5 py-2 border border-surface-border">
+                  <p className="text-text-muted">Aadhaar Front</p>
+                  <p className="font-semibold text-text-primary mt-0.5">
+                    {getDocumentByType(approveTarget, "aadhaar_front")
+                      ? "Uploaded"
+                      : "Missing"}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-surface-primary px-2.5 py-2 border border-surface-border">
+                  <p className="text-text-muted">Aadhaar Back</p>
+                  <p className="font-semibold text-text-primary mt-0.5">
+                    {getDocumentByType(approveTarget, "aadhaar_back")
+                      ? "Uploaded"
+                      : "Missing"}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-surface-primary px-2.5 py-2 border border-surface-border">
+                  <p className="text-text-muted">Driving Licence</p>
+                  <p className="font-semibold text-text-primary mt-0.5">
+                    {approveTarget.has_driving_license === false
+                      ? "Declared No Licence"
+                      : getDocumentByType(approveTarget, "driving_license_front")
+                      ? "Uploaded"
+                      : "Missing"}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-surface-primary px-2.5 py-2 border border-surface-border">
+                  <p className="text-text-muted">Legal Declaration</p>
+                  <p className="font-semibold text-text-primary mt-0.5">
+                    {approveTarget.kyc_declaration_accepted
+                      ? "Accepted"
+                      : "Not Accepted"}
+                  </p>
+                </div>
+              </div>
+              {approveTarget.has_driving_license === false &&
+                approveTarget.no_license_sanction && (
+                  <p className="text-text-secondary pt-1">
+                    <span className="font-semibold text-text-primary">
+                      No-Licence Sanction:
+                    </span>{" "}
+                    {approveTarget.no_license_sanction}
+                  </p>
+                )}
+            </div>
+          )}
+
+          {!approveTarget?.kyc_complete && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+              <p>
+                This captain has not completed all Aadhaar, Licence/No-Licence
+                and Legal Declaration steps yet. You may still confirm approval
+                if verified offline.
+              </p>
+            </div>
+          )}
+
           <p className="text-sm text-text-secondary">
-            Once approved, any submitted minimal KYC documents will also be
-            marked approved automatically and the captain will be able to toggle
-            online immediately in{" "}
+            Once approved, any submitted KYC documents will also be marked
+            approved automatically and the captain will be able to toggle online
+            immediately in{" "}
             <strong className="text-text-primary">
               {approveTarget?.city_name || "their assigned city"}
             </strong>
@@ -506,6 +650,135 @@ export default function AdminCaptainsPage() {
               </p>
             </div>
 
+            {/* Identity, Licence & Legal Declaration Panel */}
+            <div className="rounded-xl border border-surface-border bg-surface-secondary/50 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-text-secondary">
+                  {viewTarget.kyc_complete ? (
+                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                  ) : (
+                    <ShieldAlert className="h-4 w-4 text-amber-600" />
+                  )}
+                  Identity, Licence &amp; Legal Declaration
+                </h4>
+                <Badge variant={viewTarget.kyc_complete ? "success" : "warning"}>
+                  {viewTarget.kyc_complete ? "KYC Complete" : "KYC Incomplete"}
+                </Badge>
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-3 text-xs">
+                {(
+                  [
+                    {
+                      label: "Aadhaar Front",
+                      doc: getDocumentByType(viewTarget, "aadhaar_front"),
+                    },
+                    {
+                      label: "Aadhaar Back",
+                      doc: getDocumentByType(viewTarget, "aadhaar_back"),
+                    },
+                  ] as const
+                ).map(({ label, doc }) => (
+                  <div
+                    key={label}
+                    className="rounded-lg border border-surface-border bg-surface-primary p-2.5"
+                  >
+                    <p className="text-text-muted">{label}</p>
+                    <div className="mt-1 flex items-center gap-1.5 font-semibold text-text-primary">
+                      {doc ? (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                          <span className="capitalize">
+                            {doc.status.replace("_", " ")}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-status-error">Missing</span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+
+                <div className="rounded-lg border border-surface-border bg-surface-primary p-2.5">
+                  <p className="text-text-muted">Driving Licence</p>
+                  <div className="mt-1 flex items-center gap-1.5 font-semibold text-text-primary">
+                    {viewTarget.has_driving_license === false ? (
+                      <span className="text-amber-700">No Licence Declared</span>
+                    ) : getDocumentByType(viewTarget, "driving_license_front") ? (
+                      <>
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                        <span className="capitalize">
+                          {getDocumentByType(
+                            viewTarget,
+                            "driving_license_front"
+                          )?.status.replace("_", " ")}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-status-error">Missing</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {viewTarget.has_driving_license === false && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/90 p-3 text-xs space-y-1.5 text-amber-950">
+                  <p className="font-semibold text-amber-900">
+                    Captain selected &ldquo;Don&apos;t have Driving Licence&rdquo;
+                  </p>
+                  <p>
+                    <span className="font-semibold">Sanction / Reference:</span>{" "}
+                    {viewTarget.no_license_sanction || "Not provided"}
+                  </p>
+                  <p>
+                    <span className="font-semibold">Written Statement:</span>{" "}
+                    {viewTarget.no_license_statement || "Not provided"}
+                  </p>
+                </div>
+              )}
+
+              <div className="rounded-lg border border-surface-border bg-surface-primary p-3 text-xs space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-text-primary">
+                    Legal Indemnity &amp; Authenticity Declaration
+                  </span>
+                  <Badge
+                    variant={
+                      viewTarget.kyc_declaration_accepted ? "success" : "error"
+                    }
+                  >
+                    {viewTarget.kyc_declaration_accepted
+                      ? "Accepted"
+                      : "Not Accepted"}
+                  </Badge>
+                </div>
+                {viewTarget.kyc_declaration_accepted ? (
+                  <>
+                    {viewTarget.kyc_declaration_text && (
+                      <p className="text-text-secondary leading-relaxed">
+                        &ldquo;{viewTarget.kyc_declaration_text}&rdquo;
+                      </p>
+                    )}
+                    <p className="text-[11px] text-text-muted">
+                      Accepted on{" "}
+                      {viewTarget.kyc_declaration_accepted_at
+                        ? new Date(
+                            viewTarget.kyc_declaration_accepted_at
+                          ).toLocaleString("en-IN")
+                        : "recorded time"}
+                      {viewTarget.kyc_declaration_ip
+                        ? ` • IP: ${viewTarget.kyc_declaration_ip}`
+                        : ""}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-text-muted">
+                    Captain has not accepted the legal declaration checkbox yet.
+                  </p>
+                )}
+              </div>
+            </div>
+
             <div className="space-y-2.5">
               <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-text-secondary">
                 <FileText className="h-4 w-4 text-brand-500" />
@@ -528,6 +801,9 @@ export default function AdminCaptainsPage() {
                           </p>
                           <p className="text-xs text-text-muted">
                             {doc.file_name || doc.file_url || "Uploaded file"}
+                            {formatFileSize(doc.file_size_bytes)
+                              ? ` • ${formatFileSize(doc.file_size_bytes)}`
+                              : ""}
                           </p>
                         </div>
 
@@ -547,8 +823,9 @@ export default function AdminCaptainsPage() {
                           <Button
                             size="sm"
                             variant="outline"
+                            isLoading={previewLoadingId === doc.id}
                             onClick={() =>
-                              openCaptainDocumentFile(viewTarget.id, doc.id)
+                              handleViewDocument(viewTarget.id, doc)
                             }
                           >
                             View File
@@ -620,6 +897,64 @@ export default function AdminCaptainsPage() {
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Document Preview Modal */}
+      <Modal
+        open={!!previewFile}
+        onOpenChange={(open) => !open && closePreview()}
+        title={previewFile ? `${previewFile.title}` : "Document Preview"}
+        description={previewFile?.fileName}
+        className="max-w-3xl"
+      >
+        {previewFile && (
+          <div className="space-y-4">
+            <div className="overflow-hidden rounded-xl border border-surface-border bg-surface-secondary/50 flex items-center justify-center min-h-[320px] max-h-[70vh]">
+              {previewFile.mimeType.startsWith("image/") ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={previewFile.url}
+                  alt={previewFile.title}
+                  className="max-h-[68vh] w-auto object-contain"
+                />
+              ) : previewFile.mimeType === "application/pdf" ? (
+                <iframe
+                  src={previewFile.url}
+                  title={previewFile.title}
+                  className="h-[68vh] w-full"
+                />
+              ) : (
+                <div className="p-6 text-center text-sm text-text-secondary">
+                  Inline preview is unavailable for this file type ({previewFile.mimeType}). Use Download below to inspect it.
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<ExternalLink className="h-3.5 w-3.5" />}
+                onClick={() =>
+                  window.open(previewFile.url, "_blank", "noopener,noreferrer")
+                }
+              >
+                Open in New Tab
+              </Button>
+              <a
+                href={previewFile.url}
+                download={previewFile.fileName}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand-600 px-3.5 text-xs font-semibold text-white hover:bg-brand-700 transition-colors"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download File
+              </a>
+              <Button size="sm" variant="ghost" onClick={closePreview}>
+                Close
+              </Button>
             </div>
           </div>
         )}

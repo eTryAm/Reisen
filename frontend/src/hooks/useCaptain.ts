@@ -388,3 +388,27 @@ export function useSubmitCaptainWeeklyDispatch() {
     },
   });
 }
+
+export function useSaveCaptainKycDeclaration() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: {
+      has_driving_license: boolean;
+      no_license_sanction?: string | null;
+      no_license_statement?: string | null;
+      kyc_declaration_accepted: boolean;
+    }) => apiClient.put<CaptainDetail>("/captains/me/kyc-declaration", payload),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["captain", "profile"], updated);
+      queryClient.invalidateQueries({ queryKey: ["captain", "documents"] });
+      toast.success(
+        "KYC Declaration saved",
+        "Your identity documents and legal declaration are ready for Admin verification."
+      );
+    },
+    onError: (err) => {
+      toast.error("Could not save declaration", extractApiErrorMessage(err));
+    },
+  });
+}

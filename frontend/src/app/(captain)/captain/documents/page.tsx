@@ -7,28 +7,53 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Eye,
   FileText,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Upload,
 } from "lucide-react";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
+import { Modal } from "@/components/ui/Modal";
 import { extractApiErrorMessage } from "@/hooks/useGeography";
 import {
   useCaptainDocuments,
+  useCaptainProfile,
+  useSaveCaptainKycDeclaration,
   useUploadCaptainDocument,
 } from "@/hooks/useCaptain";
+import { apiClient } from "@/lib/api-client";
+import { toast } from "@/components/ui/Toast";
 import { CaptainDocument } from "@/types";
 
-const MINIMAL_REQUIRED_DOC_SLOTS = [
+const AADHAAR_SLOTS = [
+  {
+    type: "aadhaar_front",
+    label: "Aadhaar Card (Front)",
+    description: "Clear photo or PDF showing your Aadhaar photo, name, and number.",
+  },
+  {
+    type: "aadhaar_back",
+    label: "Aadhaar Card (Back)",
+    description: "Clear photo or PDF showing your full permanent address & QR.",
+  },
+] as const;
+
+const DRIVING_LICENSE_SLOTS = [
   {
     type: "driving_license_front",
-    label: "Driving Licence (Required — Minimal KYC)",
-    description:
-      "Upload any clear photo or PDF of your two-wheeler Driving Licence to complete minimal verification.",
+    label: "Driving Licence (Front)",
+    description: "Front side showing DL number, photo, and validity.",
+  },
+  {
+    type: "driving_license_back",
+    label: "Driving Licence (Back — Optional)",
+    description: "Back side showing two-wheeler class & issue details.",
   },
 ] as const;
 
@@ -39,24 +64,9 @@ const OPTIONAL_DOC_SLOTS = [
     description: "Clear front-facing selfie for passenger identification",
   },
   {
-    type: "aadhaar_front",
-    label: "Aadhaar Card (Front)",
-    description: "Government identity KYC front side",
-  },
-  {
-    type: "aadhaar_back",
-    label: "Aadhaar Card (Back)",
-    description: "Address verification side of Aadhaar",
-  },
-  {
     type: "pan_card",
     label: "PAN Card",
-    description: "TDS compliance and bank payouts",
-  },
-  {
-    type: "driving_license_back",
-    label: "Driving Licence (Back)",
-    description: "Validity & badge details side",
+    description: "TDS compliance and payouts",
   },
   {
     type: "vehicle_rc",
@@ -92,18 +102,23 @@ const statusConfig: Record<
   rejected: { label: "Rejected", variant: "error" },
 };
 
+const DECLARATION_STATEMENT =
+  "I hereby declare and affirm that the Aadhaar Card (Front and Back) uploaded by me is genuine, accurate, and legally belongs to me. I acknowledge that under the Motor Vehicles Act, 1988, operating any regulated motor vehicle requires valid authorization/licensing. Having explicitly declared whether I hold a Driving Licence and truthfully submitted any no-licence sanction and written statement, I assume full and sole personal legal, regulatory, traffic challan, civil, and criminal responsibility for any accident, injury, third-party claim, violation, or dispute arising from my vehicle or ride operations, and I irrevocably indemnify and hold harmless Reisen Mobility, its operators, and officers against all claims, damages, or legal proceedings.";
+
 function DocumentSlotCard({
   slot,
   uploaded,
   isUploading,
   required,
   onTriggerUpload,
+  onPreview,
 }: {
   slot: { type: string; label: string; description: string };
   uploaded?: CaptainDocument;
   isUploading: boolean;
   required?: boolean;
   onTriggerUpload: (docType: string) => void;
+  onPreview: (doc: CaptainDocument) => void;
 }) {
   const rawStatus = uploaded?.status ?? "not_submitted";
   const badge = statusConfig[rawStatus] ?? statusConfig.pending;
@@ -112,7 +127,7 @@ function DocumentSlotCard({
     <Card
       className={
         required
-          ? "flex flex-col justify-between border-2 border-brand-300"
+          ? "flex flex-col justify-between border-2 border-brand-200"
           : "flex flex-col justify-between"
       }
     >
@@ -142,9 +157,19 @@ function DocumentSlotCard({
 
       <CardContent className="space-y-3">
         {uploaded?.file_name && (
-          <p className="truncate text-xs text-text-muted">
-            Uploaded file: <strong>{uploaded.file_name}</strong>
-          </p>
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-secondary px-3 py-2 text-xs text-text-muted">
+            <span className="truncate">
+              File: <strong className="text-text-primary">{uploaded.file_name}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => onPreview(uploaded)}
+              className="inline-flex shrink-0 items-center gap-1 font-semibold text-brand-600 hover:underline"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              View
+            </button>
+          </div>
         )}
 
         {rawStatus === "rejected" && uploaded?.rejection_reason && (
@@ -157,7 +182,7 @@ function DocumentSlotCard({
         )}
 
         <Button
-          variant={rawStatus === "approved" ? "outline" : "primary"}
+          variant={rawStatus === "approved" || uploaded ? "outline" : "primary"}
           size="sm"
           className="w-full"
           isLoading={isUploading}
@@ -167,8 +192,8 @@ function DocumentSlotCard({
           {rawStatus === "not_submitted"
             ? "Upload Document"
             : rawStatus === "rejected"
-            ? "Re-upload Document"
-            : "Replace Document"}
+              ? "Re-upload Document"
+              : "Replace Document"}
         </Button>
       </CardContent>
     </Card>
@@ -176,12 +201,43 @@ function DocumentSlotCard({
 }
 
 export default function CaptainDocumentsPage() {
+  const profileQuery = useCaptainProfile();
   const docsQuery = useCaptainDocuments();
   const uploadDoc = useUploadCaptainDocument();
+  const saveDeclaration = useSaveCaptainKycDeclaration();
 
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [activeDocType, setActiveDocType] = React.useState<string | null>(null);
   const [showOptional, setShowOptional] = React.useState(false);
+
+  // License opt-out + sanction + statement + legal indemnity declaration
+  const [hasLicense, setHasLicense] = React.useState(true);
+  const [sanctionText, setSanctionText] = React.useState("");
+  const [statementText, setStatementText] = React.useState("");
+  const [declarationChecked, setDeclarationChecked] = React.useState(false);
+
+  // Inline Preview state
+  const [previewDoc, setPreviewDoc] = React.useState<{
+    title: string;
+    url: string;
+    mimeType: string;
+  } | null>(null);
+  const [previewLoading, setPreviewLoading] = React.useState(false);
+
+  React.useEffect(() => {
+    const p = profileQuery.data;
+    if (!p) return;
+    setHasLicense(p.has_driving_license ?? true);
+    setSanctionText(p.no_license_sanction || "");
+    setStatementText(p.no_license_statement || "");
+    setDeclarationChecked(Boolean(p.kyc_declaration_accepted));
+  }, [profileQuery.data]);
+
+  React.useEffect(() => {
+    return () => {
+      if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
+    };
+  }, [previewDoc]);
 
   const triggerUpload = (docType: string) => {
     setActiveDocType(docType);
@@ -202,7 +258,34 @@ export default function CaptainDocumentsPage() {
     }
   };
 
-  if (docsQuery.isLoading) {
+  const handlePreviewDoc = async (doc: CaptainDocument) => {
+    setPreviewLoading(true);
+    try {
+      const blob = await apiClient.getBlob(`/captains/me/documents/${doc.id}/file`);
+      const url = URL.createObjectURL(blob);
+      setPreviewDoc({
+        title: doc.file_name || doc.document_type.replace(/_/g, " "),
+        url,
+        mimeType: doc.mime_type || blob.type || "image/jpeg",
+      });
+    } catch (err) {
+      toast.error(extractApiErrorMessage(err, "Could not load document preview."));
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleSaveDeclaration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveDeclaration.mutateAsync({
+      has_driving_license: hasLicense,
+      no_license_sanction: hasLicense ? null : sanctionText.trim(),
+      no_license_statement: hasLicense ? null : statementText.trim(),
+      kyc_declaration_accepted: declarationChecked,
+    });
+  };
+
+  if (docsQuery.isLoading || profileQuery.isLoading) {
     return (
       <div className="py-16">
         <LoadingSpinner label="Loading your KYC documents..." />
@@ -221,7 +304,10 @@ export default function CaptainDocumentsPage() {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => docsQuery.refetch()}
+            onClick={() => {
+              docsQuery.refetch();
+              profileQuery.refetch();
+            }}
             leftIcon={<RefreshCw className="h-4 w-4" />}
           >
             Retry
@@ -232,21 +318,38 @@ export default function CaptainDocumentsPage() {
   }
 
   const uploadedDocs = docsQuery.data ?? [];
-  const minimalUploaded = uploadedDocs.some(
-    (d) =>
-      d.document_type === "driving_license_front" && d.status !== "rejected"
+  const aadhaarFrontOk = uploadedDocs.some(
+    (d) => d.document_type === "aadhaar_front" && d.status !== "rejected"
   );
+  const aadhaarBackOk = uploadedDocs.some(
+    (d) => d.document_type === "aadhaar_back" && d.status !== "rejected"
+  );
+  const dlFrontOk = uploadedDocs.some(
+    (d) => d.document_type === "driving_license_front" && d.status !== "rejected"
+  );
+  const licenceSectionOk = hasLicense
+    ? dlFrontOk
+    : Boolean(
+        profileQuery.data?.has_driving_license === false &&
+          profileQuery.data?.no_license_sanction &&
+          profileQuery.data?.no_license_statement
+      );
+  const declAccepted = Boolean(profileQuery.data?.kyc_declaration_accepted);
+  const allReady = aadhaarFrontOk && aadhaarBackOk && licenceSectionOk && declAccepted;
+
+  const canSubmitDeclaration =
+    declarationChecked &&
+    (hasLicense || (sanctionText.trim().length >= 3 && statementText.trim().length >= 15));
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-text-primary">
-            Captain KYC Verification
+            Captain KYC &amp; Declaration
           </h1>
           <p className="mt-1 text-sm text-text-secondary">
-            Streamlined Driving Licence KYC is active. Only 1 required
-            document is needed for captain verification.
+            Upload Aadhaar Card (Front &amp; Back) and either Driving Licence or your official No-Licence sanction, statement &amp; legal declaration.
           </p>
         </div>
 
@@ -258,55 +361,77 @@ export default function CaptainDocumentsPage() {
         </Link>
       </div>
 
-      {/* Minimal KYC Status Banner */}
+      {/* Checklist Status Card */}
       <Card
         className={
-          minimalUploaded
-            ? "border-green-200 bg-green-50/60"
+          allReady
+            ? "border-emerald-200 bg-emerald-50/70"
             : "border-brand-200 bg-brand-50/40"
         }
       >
-        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
-          <div className="flex items-start gap-2.5">
-            {minimalUploaded ? (
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-status-success" />
-            ) : (
-              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" />
-            )}
-            <div>
-              <p className="font-semibold text-text-primary">
-                {minimalUploaded
-                  ? "Minimal KYC Submitted (1 / 1 Required Document)"
-                  : "Streamlined KYC Verification (1 Required Document)"}
-              </p>
-              <p className="text-xs text-text-secondary">
-                {minimalUploaded
-                  ? "Your Driving Licence is submitted and queued for admin verification."
-                  : "Only 1 Driving Licence upload (JPEG, PNG, WebP, or PDF) is required. Additional KYC documents below are optional."}
-              </p>
+        <CardContent className="space-y-3 p-4 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {allReady ? (
+                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+              ) : (
+                <ShieldCheck className="h-5 w-5 text-brand-600" />
+              )}
+              <span className="font-semibold text-text-primary">
+                {allReady
+                  ? "KYC Complete — Ready for Admin Verification"
+                  : "Complete all 4 quick steps below for Admin Approval"}
+              </span>
+            </div>
+            <Badge variant={allReady ? "success" : "brand"}>
+              {allReady ? "Submitted" : "Action Needed"}
+            </Badge>
+          </div>
+
+          <div className="grid gap-2 text-xs sm:grid-cols-4">
+            <div className="flex items-center gap-1.5 rounded-lg bg-white/80 px-2.5 py-2">
+              <CheckCircle2
+                className={`h-4 w-4 ${aadhaarFrontOk ? "text-emerald-600" : "text-slate-300"}`}
+              />
+              <span>1. Aadhaar Front</span>
+            </div>
+            <div className="flex items-center gap-1.5 rounded-lg bg-white/80 px-2.5 py-2">
+              <CheckCircle2
+                className={`h-4 w-4 ${aadhaarBackOk ? "text-emerald-600" : "text-slate-300"}`}
+              />
+              <span>2. Aadhaar Back</span>
+            </div>
+            <div className="flex items-center gap-1.5 rounded-lg bg-white/80 px-2.5 py-2">
+              <CheckCircle2
+                className={`h-4 w-4 ${licenceSectionOk ? "text-emerald-600" : "text-slate-300"}`}
+              />
+              <span>3. {hasLicense ? "Driving Licence" : "No-DL Sanction"}</span>
+            </div>
+            <div className="flex items-center gap-1.5 rounded-lg bg-white/80 px-2.5 py-2">
+              <CheckCircle2
+                className={`h-4 w-4 ${declAccepted ? "text-emerald-600" : "text-slate-300"}`}
+              />
+              <span>4. Declaration</span>
             </div>
           </div>
-          <Badge variant={minimalUploaded ? "success" : "brand"}>
-            {minimalUploaded ? "1 / 1 Complete" : "0 / 1 Required"}
-          </Badge>
         </CardContent>
       </Card>
 
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*,.pdf"
+        accept="image/png,image/jpeg,image/webp,.pdf"
         className="hidden"
         onChange={handleFileChange}
       />
 
-      {/* Required Minimal KYC Section */}
+      {/* Step 1: Mandatory Aadhaar Front & Back */}
       <div className="space-y-3">
         <h2 className="text-sm font-bold uppercase tracking-wider text-text-secondary">
-          Required Document
+          Step 1 • Aadhaar Card Verification (Front &amp; Back Required)
         </h2>
-        <div className="grid gap-4">
-          {MINIMAL_REQUIRED_DOC_SLOTS.map((slot) => (
+        <div className="grid gap-4 md:grid-cols-2">
+          {AADHAAR_SLOTS.map((slot) => (
             <DocumentSlotCard
               key={slot.type}
               slot={slot}
@@ -314,10 +439,145 @@ export default function CaptainDocumentsPage() {
               uploaded={uploadedDocs.find((d) => d.document_type === slot.type)}
               isUploading={uploadDoc.isPending && activeDocType === slot.type}
               onTriggerUpload={triggerUpload}
+              onPreview={handlePreviewDoc}
             />
           ))}
         </div>
       </div>
+
+      {/* Step 2: Driving Licence OR Don't Have Licence Option */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-text-secondary">
+            Step 2 • Driving Licence or Self-Declaration
+          </h2>
+          <div className="inline-flex rounded-xl border border-surface-border bg-white p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setHasLicense(true)}
+              className={
+                hasLicense
+                  ? "rounded-lg bg-brand-500 px-3 py-1.5 text-white shadow-sm"
+                  : "rounded-lg px-3 py-1.5 text-text-secondary hover:text-text-primary"
+              }
+            >
+              I have Driving Licence
+            </button>
+            <button
+              type="button"
+              onClick={() => setHasLicense(false)}
+              className={
+                !hasLicense
+                  ? "rounded-lg bg-amber-500 px-3 py-1.5 text-white shadow-sm"
+                  : "rounded-lg px-3 py-1.5 text-text-secondary hover:text-text-primary"
+              }
+            >
+              Don&apos;t have Licence?
+            </button>
+          </div>
+        </div>
+
+        {hasLicense ? (
+          <div className="grid gap-4 md:grid-cols-2">
+            {DRIVING_LICENSE_SLOTS.map((slot, index) => (
+              <DocumentSlotCard
+                key={slot.type}
+                slot={slot}
+                required={index === 0}
+                uploaded={uploadedDocs.find((d) => d.document_type === slot.type)}
+                isUploading={uploadDoc.isPending && activeDocType === slot.type}
+                onTriggerUpload={triggerUpload}
+                onPreview={handlePreviewDoc}
+              />
+            ))}
+          </div>
+        ) : (
+          <Card className="border-amber-300 bg-amber-50/50">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base text-amber-950">
+                <ShieldAlert className="h-5 w-5 text-amber-600" />
+                No Driving Licence — Provide Sanction &amp; Statement
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-xs leading-relaxed text-amber-900">
+                If you do not currently have a Driving Licence upload, you must provide your valid sanction/application reference, write a clear truthful statement, and sign the legal indemnity declaration below.
+              </p>
+              <Input
+                label="Your Sanction / Exemption / Application Reference *"
+                placeholder="e.g. Learner's Licence No., Applied DL Ref, or City/Vehicle Sanction"
+                value={sanctionText}
+                onChange={(e) => setSanctionText(e.target.value)}
+                required
+              />
+              <div className="space-y-1.5">
+                <label className="block text-sm font-medium text-text-primary">
+                  Your Written Statement *
+                </label>
+                <textarea
+                  rows={3}
+                  value={statementText}
+                  onChange={(e) => setStatementText(e.target.value)}
+                  placeholder="Write your clear statement explaining your licence status / authorization (minimum 15 characters)..."
+                  className="w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-text-primary focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+                  required
+                />
+              </div>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+
+      {/* Step 3: Mandatory Company Protection & Legal Declaration Checkbox */}
+      <Card className="border-slate-300 bg-white shadow-sm">
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ShieldCheck className="h-5 w-5 text-brand-500" />
+            Step 3 • Legal Indemnity &amp; Authenticity Declaration
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSaveDeclaration} className="space-y-4">
+            <div className="rounded-xl border border-surface-border bg-surface-secondary p-4 text-xs leading-relaxed text-text-secondary">
+              {DECLARATION_STATEMENT}
+            </div>
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-brand-200 bg-brand-50/50 p-3.5 text-sm font-medium text-text-primary">
+              <input
+                type="checkbox"
+                checked={declarationChecked}
+                onChange={(e) => setDeclarationChecked(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-brand-400 text-brand-500 focus:ring-brand-500"
+                required
+              />
+              <span>
+                I have read and accept the above declaration. I confirm my Aadhaar documents{!hasLicense ? ", sanction, and statement" : " and Driving Licence"} are genuine, and I take sole personal responsibility so Reisen Mobility faces zero liability if any incident occurs.
+              </span>
+            </label>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {profileQuery.data?.kyc_declaration_accepted_at ? (
+                <p className="text-xs text-emerald-700">
+                  Accepted on{" "}
+                  {new Date(profileQuery.data.kyc_declaration_accepted_at).toLocaleString("en-IN")}
+                </p>
+              ) : (
+                <span className="text-xs text-text-muted">
+                  Timestamp &amp; IP will be securely logged for compliance
+                </span>
+              )}
+
+              <Button
+                type="submit"
+                disabled={!canSubmitDeclaration}
+                isLoading={saveDeclaration.isPending}
+              >
+                Save Licence Choice &amp; Declaration
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
 
       {/* Collapsible Optional Full KYC Section */}
       <div className="space-y-3 pt-2">
@@ -327,7 +587,7 @@ export default function CaptainDocumentsPage() {
           className="flex w-full items-center justify-between rounded-xl border border-surface-border bg-white px-4 py-3 text-left text-sm font-semibold text-text-primary transition-colors hover:bg-surface-secondary"
         >
           <span>
-            Optional Additional KYC &amp; Vehicle Documents (
+            Optional Additional Vehicle &amp; KYC Documents (
             {OPTIONAL_DOC_SLOTS.length})
           </span>
           {showOptional ? (
@@ -350,11 +610,57 @@ export default function CaptainDocumentsPage() {
                   uploadDoc.isPending && activeDocType === slot.type
                 }
                 onTriggerUpload={triggerUpload}
+                onPreview={handlePreviewDoc}
               />
             ))}
           </div>
         )}
       </div>
+
+      {/* Document Preview Modal */}
+      <Modal
+        open={Boolean(previewDoc) || previewLoading}
+        onOpenChange={(open) => {
+          if (!open && !previewLoading) {
+            if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
+            setPreviewDoc(null);
+          }
+        }}
+        title={previewDoc?.title || "Document Preview"}
+        className="max-w-2xl"
+      >
+        {previewLoading ? (
+          <LoadingSpinner label="Loading uploaded file..." />
+        ) : previewDoc ? (
+          <div className="space-y-3">
+            {previewDoc.mimeType.includes("pdf") ? (
+              <iframe
+                src={previewDoc.url}
+                title={previewDoc.title}
+                className="h-[65vh] w-full rounded-lg border border-surface-border"
+              />
+            ) : (
+              <div className="flex justify-center rounded-xl border border-surface-border bg-surface-secondary p-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={previewDoc.url}
+                  alt={previewDoc.title}
+                  className="max-h-[65vh] rounded-lg object-contain"
+                />
+              </div>
+            )}
+            <div className="flex justify-end">
+              <a
+                href={previewDoc.url}
+                download={previewDoc.title}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-surface-border px-3 py-1.5 text-xs font-semibold text-text-primary hover:bg-surface-secondary"
+              >
+                Download Copy
+              </a>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }

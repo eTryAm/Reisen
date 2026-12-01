@@ -68,9 +68,26 @@ class CaptainDocumentResponse(BaseModel):
     document_type: str
     file_url: str
     file_name: str
+    mime_type: Optional[str] = None
+    file_size_bytes: Optional[int] = None
     status: str
     rejection_reason: Optional[str] = None
     created_at: datetime
+
+
+class CaptainKycDeclarationRequest(BaseModel):
+    has_driving_license: bool = True
+    no_license_sanction: Optional[str] = Field(None, max_length=255)
+    no_license_statement: Optional[str] = Field(None, max_length=1500)
+    kyc_declaration_accepted: bool = False
+
+    @field_validator("no_license_sanction", "no_license_statement")
+    @classmethod
+    def clean_optional_text(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        return cleaned or None
 
 
 class DocumentReviewRequest(BaseModel):
@@ -116,6 +133,14 @@ class CaptainDetailResponse(CaptainResponse):
     mobile_number: Optional[str] = None
     email: Optional[str] = None
     online_block_reason: Optional[str] = None
+    has_driving_license: bool = True
+    no_license_sanction: Optional[str] = None
+    no_license_statement: Optional[str] = None
+    kyc_declaration_accepted: bool = False
+    kyc_declaration_text: Optional[str] = None
+    kyc_declaration_accepted_at: Optional[datetime] = None
+    kyc_declaration_ip: Optional[str] = None
+    kyc_complete: bool = False
     documents: List[CaptainDocumentResponse] = []
     vehicles: List[VehicleResponse] = []
 

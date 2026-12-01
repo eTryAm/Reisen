@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 import redis.asyncio as aioredis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +26,7 @@ from app.schemas.captain import (
     CaptainCancelRideRequest,
     CaptainDetailResponse,
     CaptainDocumentResponse,
+    CaptainKycDeclarationRequest,
     CaptainLocationUpdateRequest,
     CaptainOfferResponse,
     CaptainProfileUpdate,
@@ -38,6 +39,7 @@ from app.schemas.weekly_dispatch import (
     CaptainWeeklyDispatchOverviewResponse,
     WeeklyDispatchItemResponse,
 )
+from app.services.audit_service import record_audit_log
 from app.services.captain_tracking_service import CaptainTrackingService
 from app.services.weekly_dispatch_service import (
     get_captain_weekly_dispatch_overview,
@@ -267,6 +269,29 @@ def _matches_allowed_magic_bytes(content: bytes) -> bool:
     return False
 
 
+CAPTAIN_KYC_DECLARATION_TEXT = (
+    "I hereby declare and affirm that the Aadhaar Card (Front and Back) uploaded by me is genuine, "
+    "accurate, and legally belongs to me. I acknowledge that under the Motor Vehicles Act, 1988, "
+    "operating any regulated motor vehicle requires valid authorization/licensing. Having explicitly "
+    "declared whether I hold a Driving Licence and truthfully submitted any no-licence sanction and "
+    "written statement, I assume full and sole personal legal, regulatory, traffic challan, civil, "
+    "and criminal responsibility for any accident, injury, third-party claim, violation, or dispute "
+    "arising from my vehicle or ride operations, and I irrevocably indemnify and hold harmless "
+    "Reisen Mobility, its operators, and officers against all claims, damages, or legal proceedings."
+)
+
+
+def _extract_client_ip(request: Request) -> Optional[str]:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first[:64]
+    if request.client and request.client.host:
+        return str(request.client.host)[:64]
+    return None
+
+
 @router.post("/me/documents", response_model=CaptainDocumentResponse, status_code=status.HTTP_201_CREATED)
 async def upload_document(
     document_type: DocumentType = Form(...),
@@ -274,7 +299,7 @@ async def upload_document(
     current_user: User = Depends(require_captain),
     db: AsyncSession = Depends(get_db),
 ):
-    """Upload a validated KYC or vehicle document image/PDF for verification."""
+    """Upload a validated KYC or vehicle document image/PDF persisted directly in PostgreSQL."""
     captain = await _get_captain(current_user, db)
     content = await file.read()
     if not content:
@@ -309,23 +334,65 @@ async def upload_document(
             detail="File content does not match a valid JPG, PNG, WEBP, or PDF signature.",
         )
 
-    safe_ext = ext or EXT_BY_MIME.get(mime, ".bin")
-    upload_dir = (Path(settings.UPLOAD_DIR) / "captains" / str(captain.id)).resolve()
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = f"{uuid4().hex}{safe_ext}"
-    dest_path = upload_dir / safe_name
-    dest_path.write_bytes(content)
+    resolved_mime = mime if mime and mime != "application/octet-stream" else {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".pdf": "application/pdf",
+    }.get(ext, "application/octet-stream")
 
-    doc = CaptainDocument(
-        captain_id=captain.id,
-        document_type=document_type,
-        file_url=str(dest_path),
-        file_name=raw_name,
-        file_size_bytes=len(content),
-        mime_type=mime or "application/octet-stream",
-        status=DocumentStatus.submitted,
-    )
-    db.add(doc)
+    safe_ext = ext or EXT_BY_MIME.get(resolved_mime, ".bin")
+    safe_name = f"{uuid4().hex}{safe_ext}"
+    dest_path_str = f"db://captains/{captain.id}/{safe_name}"
+    try:
+        upload_dir = (Path(settings.UPLOAD_DIR) / "captains" / str(captain.id)).resolve()
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        dest_path = upload_dir / safe_name
+        dest_path.write_bytes(content)
+        dest_path_str = str(dest_path)
+    except OSError:
+        pass
+
+    existing_doc = (
+        await db.execute(
+            select(CaptainDocument)
+            .where(
+                CaptainDocument.captain_id == captain.id,
+                CaptainDocument.document_type == document_type,
+            )
+            .order_by(CaptainDocument.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    if existing_doc is not None:
+        doc = existing_doc
+        doc.file_url = dest_path_str
+        doc.file_name = raw_name[:255]
+        doc.file_size_bytes = len(content)
+        doc.mime_type = resolved_mime
+        doc.file_data = content
+        doc.status = DocumentStatus.submitted
+        doc.rejection_reason = None
+        doc.reviewed_by = None
+        doc.reviewed_at = None
+    else:
+        doc = CaptainDocument(
+            captain_id=captain.id,
+            document_type=document_type,
+            file_url=dest_path_str,
+            file_name=raw_name[:255],
+            file_size_bytes=len(content),
+            mime_type=resolved_mime,
+            file_data=content,
+            status=DocumentStatus.submitted,
+        )
+        db.add(doc)
+
+    if document_type == DocumentType.driving_license_front:
+        captain.has_driving_license = True
+
     await db.flush()
     await db.refresh(doc)
     await db.commit()
@@ -333,6 +400,117 @@ async def upload_document(
         {"type": "admin_captain_update", "captain_id": str(captain.id)}
     )
     return doc
+
+
+@router.get("/me/documents/{doc_id}/file")
+async def download_my_document_file(
+    doc_id: UUID,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Stream captain's own uploaded document file for self-verification."""
+    captain = await _get_captain(current_user, db)
+    doc = (
+        await db.execute(
+            select(CaptainDocument).where(
+                CaptainDocument.id == doc_id,
+                CaptainDocument.captain_id == captain.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    safe_disp_name = Path(doc.file_name or "document").name.replace('"', "").replace("\n", "")
+    media_type = doc.mime_type or "application/octet-stream"
+
+    if doc.file_data is not None:
+        return Response(
+            content=bytes(doc.file_data),
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f'inline; filename="{safe_disp_name}"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    if doc.file_url and not doc.file_url.startswith("db://"):
+        upload_root = Path(settings.UPLOAD_DIR).resolve()
+        target_path = Path(doc.file_url).resolve()
+        if target_path.is_relative_to(upload_root) and target_path.is_file():
+            from fastapi.responses import FileResponse
+            return FileResponse(path=target_path, media_type=media_type, filename=safe_disp_name)
+
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Uploaded document file is missing")
+
+
+@router.put("/me/kyc-declaration", response_model=CaptainDetailResponse)
+async def save_my_kyc_declaration(
+    request: Request,
+    payload: CaptainKycDeclarationRequest,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save Captain Driving Licence toggle, optional no-licence sanction/statement, and mandatory legal declaration."""
+    if not payload.kyc_declaration_accepted:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You must tick the legal indemnity and declaration checkbox to proceed.",
+        )
+
+    if not payload.has_driving_license:
+        if not payload.no_license_sanction or len(payload.no_license_sanction.strip()) < 3:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Please provide your sanction / exemption / licence application reference.",
+            )
+        if not payload.no_license_statement or len(payload.no_license_statement.strip()) < 15:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Please enter a written statement (minimum 15 characters) explaining why you do not hold a Driving Licence.",
+            )
+
+    captain = await _get_captain(current_user, db)
+    now_utc = datetime.now(timezone.utc)
+    client_ip = _extract_client_ip(request)
+
+    captain.has_driving_license = payload.has_driving_license
+    if payload.has_driving_license:
+        captain.no_license_sanction = None
+        captain.no_license_statement = None
+    else:
+        captain.no_license_sanction = payload.no_license_sanction.strip()[:255] if payload.no_license_sanction else None
+        captain.no_license_statement = payload.no_license_statement.strip()[:1500] if payload.no_license_statement else None
+
+    captain.kyc_declaration_accepted = True
+    captain.kyc_declaration_text = CAPTAIN_KYC_DECLARATION_TEXT
+    captain.kyc_declaration_accepted_at = now_utc
+    captain.kyc_declaration_ip = client_ip
+
+    await record_audit_log(
+        db=db,
+        user_id=current_user.id,
+        action="captain.kyc_declaration",
+        resource_type="captain",
+        resource_id=str(captain.id),
+        new_value={
+            "has_driving_license": captain.has_driving_license,
+            "no_license_sanction": captain.no_license_sanction,
+            "no_license_statement": captain.no_license_statement,
+            "kyc_declaration_accepted": True,
+            "kyc_declaration_text": CAPTAIN_KYC_DECLARATION_TEXT,
+            "accepted_at": now_utc.isoformat(),
+        },
+        ip_address=client_ip,
+        user_agent=request.headers.get("user-agent"),
+    )
+
+    detail = await build_captain_detail(captain, db)
+    await db.commit()
+    await ws_manager.broadcast_to_admins(
+        {"type": "admin_captain_update", "captain_id": str(captain.id)}
+    )
+    return detail
 
 
 async def _set_captain_availability(

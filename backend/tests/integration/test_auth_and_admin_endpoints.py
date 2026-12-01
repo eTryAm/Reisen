@@ -1076,3 +1076,232 @@ async def test_weekly_qr_commission_dispatch_flow_and_security(client, test_db: 
     assert ledger_row.amount_paise == 25000
     assert ledger_row.reference_id == "UTR432198765432"
 
+
+@pytest.mark.asyncio
+async def test_captain_aadhaar_declaration_and_db_document_streaming(client, test_db: AsyncSession):
+    import io
+    from pathlib import Path
+    from PIL import Image
+    from sqlalchemy import select
+    from app.models.audit import AuditLog
+    from app.models.captain import Captain, CaptainDocument, CaptainStatus
+
+    role_map = await seed_roles_and_permissions(test_db)
+    sup_admin = User(
+        mobile_number="9900000211",
+        email="supadmin.kyc@reisen.in",
+        hashed_password=hash_password("Admin@Reisen123"),
+        user_type=UserType.admin,
+        is_active=True,
+        is_verified=True,
+    )
+    cap_user = User(
+        mobile_number="9900000212",
+        user_type=UserType.captain,
+        is_active=True,
+        is_verified=True,
+    )
+    pax_user = User(
+        mobile_number="9900000213",
+        user_type=UserType.passenger,
+        is_active=True,
+        is_verified=True,
+    )
+    test_db.add_all([sup_admin, cap_user, pax_user])
+    await test_db.flush()
+    test_db.add(UserRole(user_id=sup_admin.id, role_id=role_map["Super Admin"].id, city_id=None))
+    test_db.add(UserProfile(user_id=cap_user.id, full_name="Vikram KYC"))
+
+    captain = Captain(
+        user_id=cap_user.id,
+        status=CaptainStatus.pending_verification,
+    )
+    test_db.add_all([captain, Passenger(user_id=pax_user.id)])
+    await test_db.flush()
+    captain_id = captain.id
+    await test_db.commit()
+
+    admin_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(sup_admin.id), extra_claims={'user_type': 'admin'})}"
+    }
+    cap_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(cap_user.id), extra_claims={'user_type': 'captain'})}"
+    }
+    pax_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(pax_user.id), extra_claims={'user_type': 'passenger'})}"
+    }
+
+    def _make_png(color: tuple[int, int, int]) -> bytes:
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), color).save(buf, format="PNG")
+        return buf.getvalue()
+
+    front_png = _make_png((249, 115, 22))
+    front_v2_png = _make_png((16, 185, 129))
+    back_png = _make_png((30, 64, 175))
+
+    created_disk_paths: list[Path] = []
+    try:
+        up_front = await client.post(
+            "/api/v1/captains/me/documents",
+            data={"document_type": "aadhaar_front"},
+            files={"file": ("aadhaar-front.png", front_png, "image/png")},
+            headers=cap_headers,
+        )
+        assert up_front.status_code == 201, up_front.text
+        front_doc = up_front.json()
+        front_doc_id = front_doc["id"]
+        assert front_doc["mime_type"] == "image/png"
+        assert front_doc["file_size_bytes"] == len(front_png)
+
+        up_back = await client.post(
+            "/api/v1/captains/me/documents",
+            data={"document_type": "aadhaar_back"},
+            files={"file": ("aadhaar-back.png", back_png, "image/png")},
+            headers=cap_headers,
+        )
+        assert up_back.status_code == 201, up_back.text
+        back_doc = up_back.json()
+        back_doc_id = back_doc["id"]
+
+        # Simulate ephemeral container restart wiping local disk uploads
+        test_db.expire_all()
+        docs_in_db = (
+            await test_db.execute(
+                select(CaptainDocument).where(CaptainDocument.captain_id == captain_id)
+            )
+        ).scalars().all()
+        assert len(docs_in_db) == 2
+        for d in docs_in_db:
+            assert d.file_data is not None
+            if d.file_url and not d.file_url.startswith("db://"):
+                p = Path(d.file_url)
+                created_disk_paths.append(p)
+                p.unlink(missing_ok=True)
+
+        # Both Admin & Captain file endpoints stream directly from DB without 404
+        admin_front_res = await client.get(
+            f"/api/v1/admin/captains/{captain_id}/documents/{front_doc_id}/file",
+            headers=admin_headers,
+        )
+        assert admin_front_res.status_code == 200
+        assert admin_front_res.content == front_png
+        assert admin_front_res.headers["content-type"].startswith("image/png")
+
+        cap_back_res = await client.get(
+            f"/api/v1/captains/me/documents/{back_doc_id}/file",
+            headers=cap_headers,
+        )
+        assert cap_back_res.status_code == 200
+        assert cap_back_res.content == back_png
+
+        # Role isolation check
+        assert (
+            await client.get(
+                f"/api/v1/admin/captains/{captain_id}/documents/{front_doc_id}/file",
+                headers=pax_headers,
+            )
+        ).status_code == 403
+
+        # Re-uploading aadhaar_front upserts cleanly in place
+        up_front_v2 = await client.post(
+            "/api/v1/captains/me/documents",
+            data={"document_type": "aadhaar_front"},
+            files={"file": ("aadhaar-front-new.png", front_v2_png, "image/png")},
+            headers=cap_headers,
+        )
+        assert up_front_v2.status_code == 201, up_front_v2.text
+        assert up_front_v2.json()["id"] == front_doc_id
+
+        admin_front_v2_res = await client.get(
+            f"/api/v1/admin/captains/{captain_id}/documents/{front_doc_id}/file",
+            headers=admin_headers,
+        )
+        assert admin_front_v2_res.status_code == 200
+        assert admin_front_v2_res.content == front_v2_png
+
+        # Declaration checkbox & No-Licence sanction/statement validation
+        bad_unchecked = await client.put(
+            "/api/v1/captains/me/kyc-declaration",
+            json={
+                "has_driving_license": False,
+                "no_license_sanction": "RTO-DL-APP-2026-991",
+                "no_license_statement": "Applied for permanent licence and operating under valid learner sanction.",
+                "kyc_declaration_accepted": False,
+            },
+            headers=cap_headers,
+        )
+        assert bad_unchecked.status_code == 400
+
+        bad_missing_sanction = await client.put(
+            "/api/v1/captains/me/kyc-declaration",
+            json={
+                "has_driving_license": False,
+                "no_license_sanction": " ",
+                "no_license_statement": "Applied for permanent licence and operating under valid learner sanction.",
+                "kyc_declaration_accepted": True,
+            },
+            headers=cap_headers,
+        )
+        assert bad_missing_sanction.status_code == 422
+
+        bad_short_statement = await client.put(
+            "/api/v1/captains/me/kyc-declaration",
+            json={
+                "has_driving_license": False,
+                "no_license_sanction": "RTO-DL-APP-2026-991",
+                "no_license_statement": "too short",
+                "kyc_declaration_accepted": True,
+            },
+            headers=cap_headers,
+        )
+        assert bad_short_statement.status_code == 422
+
+        ok_decl = await client.put(
+            "/api/v1/captains/me/kyc-declaration",
+            json={
+                "has_driving_license": False,
+                "no_license_sanction": "RTO-DL-APP-2026-991",
+                "no_license_statement": "Applied for permanent two-wheeler licence; operating low-speed EV bike strictly as per local exemption.",
+                "kyc_declaration_accepted": True,
+            },
+            headers=cap_headers,
+        )
+        assert ok_decl.status_code == 200, ok_decl.text
+        decl_json = ok_decl.json()
+        assert decl_json["has_driving_license"] is False
+        assert decl_json["no_license_sanction"] == "RTO-DL-APP-2026-991"
+        assert decl_json["kyc_declaration_accepted"] is True
+        assert decl_json["kyc_declaration_accepted_at"] is not None
+        assert decl_json["kyc_declaration_text"]
+        assert decl_json["kyc_complete"] is True
+
+        # Admin list endpoint surfaces complete KYC, declaration metadata, and both Aadhaar docs
+        admin_list = await client.get("/api/v1/admin/captains", headers=admin_headers)
+        assert admin_list.status_code == 200
+        target = next(c for c in admin_list.json() if c["id"] == str(captain_id))
+        assert target["has_driving_license"] is False
+        assert target["no_license_sanction"] == "RTO-DL-APP-2026-991"
+        assert target["kyc_declaration_accepted"] is True
+        assert target["kyc_complete"] is True
+        assert {d["document_type"] for d in target["documents"]} == {
+            "aadhaar_front",
+            "aadhaar_back",
+        }
+
+        # Audit log written for legal protection
+        test_db.expire_all()
+        audit_row = (
+            await test_db.execute(
+                select(AuditLog).where(
+                    AuditLog.action == "captain.kyc_declaration",
+                    AuditLog.resource_id == str(captain_id),
+                )
+            )
+        ).scalar_one()
+        assert audit_row.new_value["kyc_declaration_accepted"] is True
+    finally:
+        for p in created_disk_paths:
+            p.unlink(missing_ok=True)
+
+

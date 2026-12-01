@@ -236,6 +236,8 @@ export interface CaptainDocument {
   document_number?: string;
   file_url?: string | null;
   file_name?: string | null;
+  mime_type?: string | null;
+  file_size_bytes?: number | null;
   status: DocumentStatus;
   rejection_reason?: string | null;
   submitted_at?: string | null;
@@ -273,6 +275,14 @@ export interface Captain {
   rating_average: number;
   rating_count?: number;
   online_block_reason?: string | null;
+  has_driving_license?: boolean;
+  no_license_sanction?: string | null;
+  no_license_statement?: string | null;
+  kyc_declaration_accepted?: boolean;
+  kyc_declaration_text?: string | null;
+  kyc_declaration_accepted_at?: string | null;
+  kyc_declaration_ip?: string | null;
+  kyc_complete?: boolean;
   documents_status?: DocumentStatus;
   documents?: CaptainDocument[];
   vehicles?: CaptainVehicle[];
@@ -300,6 +310,14 @@ export interface CaptainDetail {
   rating_average: number;
   rating_count: number;
   online_block_reason?: string | null;
+  has_driving_license?: boolean;
+  no_license_sanction?: string | null;
+  no_license_statement?: string | null;
+  kyc_declaration_accepted?: boolean;
+  kyc_declaration_text?: string | null;
+  kyc_declaration_accepted_at?: string | null;
+  kyc_declaration_ip?: string | null;
+  kyc_complete?: boolean;
   documents: CaptainDocument[];
   vehicles: CaptainVehicle[];
   created_at: string;

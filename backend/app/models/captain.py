@@ -12,7 +12,7 @@ from typing import List, Optional
 
 from sqlalchemy import (
     BigInteger, Boolean, DateTime, Enum as SAEnum, Float,
-    ForeignKey, Integer, String, Text, func
+    ForeignKey, Integer, LargeBinary, String, Text, func
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -87,6 +87,14 @@ class Captain(Base, UUIDMixin, TimestampMixin):
     outstanding_dues_paise: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     rating_average: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     rating_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # KYC / Driving Licence Status & Legal Declaration
+    has_driving_license: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    no_license_sanction: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    no_license_statement: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    kyc_declaration_accepted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    kyc_declaration_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    kyc_declaration_accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    kyc_declaration_ip: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
     # Relationships
     documents: Mapped[List["CaptainDocument"]] = relationship(
@@ -115,6 +123,7 @@ class CaptainDocument(Base, UUIDMixin, TimestampMixin):
     file_name: Mapped[str] = mapped_column(String(255), nullable=False)
     file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     mime_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    file_data: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     status: Mapped[str] = mapped_column(
         SAEnum(DocumentStatus, name="document_status_enum", create_type=True),
         default=DocumentStatus.submitted, nullable=False, index=True,

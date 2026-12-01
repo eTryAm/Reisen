@@ -501,7 +501,7 @@ async def download_captain_document_file(
     current_user: User = Depends(require_permission("captain.approve")),
     db: AsyncSession = Depends(get_db),
 ):
-    """Stream an uploaded captain KYC/vehicle file securely to an authorized admin."""
+    """Stream an uploaded captain KYC/vehicle file securely to an authorized admin (DB-backed + disk fallback)."""
     captain = (await db.execute(select(Captain).where(Captain.id == captain_id))).scalar_one_or_none()
     if not captain:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Captain not found")
@@ -516,18 +516,36 @@ async def download_captain_document_file(
             )
         )
     ).scalar_one_or_none()
-    if not doc or not doc.file_url:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document record not found")
 
-    upload_root = Path(settings.UPLOAD_DIR).resolve()
-    target_path = Path(doc.file_url).resolve()
-    if not target_path.is_relative_to(upload_root) or not target_path.is_file():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Uploaded document file not found on disk")
+    safe_disp_name = Path(doc.file_name or "document").name.replace('"', "").replace("\n", "")
+    media_type = doc.mime_type or "application/octet-stream"
 
-    return FileResponse(
-        path=target_path,
-        media_type=doc.mime_type or "application/octet-stream",
-        filename=doc.file_name,
+    if doc.file_data is not None:
+        return Response(
+            content=bytes(doc.file_data),
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f'inline; filename="{safe_disp_name}"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, max-age=300",
+            },
+        )
+
+    if doc.file_url:
+        upload_root = Path(settings.UPLOAD_DIR).resolve()
+        target_path = Path(doc.file_url).resolve()
+        if target_path.is_relative_to(upload_root) and target_path.is_file():
+            return FileResponse(
+                path=target_path,
+                media_type=media_type,
+                filename=safe_disp_name,
+            )
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Document file is unavailable (legacy upload before persistent DB storage — ask Captain to re-upload).",
     )
 
 
