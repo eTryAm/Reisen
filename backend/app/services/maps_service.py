@@ -236,11 +236,111 @@ async def _http_request_json(
     )
 
 
+# ─── Photon (OpenStreetMap) Autocomplete Enrichment Helper ───────────────────
+
+
+async def _fetch_photon_india(
+    query: str,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    *,
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    """
+    Query OpenStreetMap Photon API for rich prefix autocomplete across Indian streets,
+    colonies, metros, malls, hospitals, and landmarks. Best-effort with fast timeout.
+    """
+    cleaned = (query or "").strip()
+    if len(cleaned) < 2:
+        return []
+
+    params: dict[str, Any] = {
+        "q": cleaned,
+        "limit": limit,
+        "lang": "en",
+        # India bounding box: [minLon, minLat, maxLon, maxLat]
+        "bbox": "68.1,6.5,97.4,35.6",
+    }
+    if lat is not None and lng is not None:
+        params["lat"] = lat
+        params["lon"] = lng
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(2.5, connect=1.5)) as client:
+            resp = await client.get("https://photon.komoot.io/api/", params=params)
+        if resp.status_code != 200:
+            return []
+        payload = resp.json()
+    except Exception:
+        return []
+
+    results: list[dict[str, Any]] = []
+    for feat in payload.get("features") or []:
+        if not isinstance(feat, dict):
+            continue
+        geom = feat.get("geometry") or {}
+        coords = geom.get("coordinates") or []
+        props = feat.get("properties") or {}
+        if len(coords) < 2:
+            continue
+        try:
+            lng_f = round(float(coords[0]), 6)
+            lat_f = round(float(coords[1]), 6)
+        except (TypeError, ValueError):
+            continue
+        if not (6.0 <= lat_f <= 36.5 and 67.5 <= lng_f <= 98.0):
+            continue
+        country_code = str(props.get("countrycode") or "").strip().upper()
+        if country_code and country_code != "IN":
+            continue
+
+        street_line = " ".join(
+            part for part in [props.get("housenumber"), props.get("street")] if part
+        ).strip()
+        main_text = (
+            props.get("name")
+            or street_line
+            or props.get("locality")
+            or props.get("district")
+            or props.get("city")
+            or f"{lat_f:.5f}, {lng_f:.5f}"
+        )
+        sec_parts: list[str] = []
+        for candidate in [
+            street_line if street_line != main_text else None,
+            props.get("locality"),
+            props.get("district"),
+            props.get("city") or props.get("county"),
+            props.get("state"),
+        ]:
+            val = str(candidate).strip() if candidate else ""
+            if val and val != main_text and val not in sec_parts:
+                sec_parts.append(val)
+        secondary_text = ", ".join(sec_parts)
+        description = f"{main_text}, {secondary_text}" if secondary_text else main_text
+        osm_type = props.get("osm_type") or "N"
+        osm_id = props.get("osm_id") or f"{lat_f}-{lng_f}"
+
+        results.append(
+            {
+                "place_id": f"photon-{osm_type}-{osm_id}",
+                "description": description,
+                "main_text": str(main_text),
+                "secondary_text": secondary_text,
+                "latitude": lat_f,
+                "longitude": lng_f,
+                "result_type": props.get("osm_value") or props.get("type") or "place",
+                "confidence": None,
+            }
+        )
+    return results
+
+
 # ─── Geoapify Geocoding Adapter ────────────────────────────────────────────────
 
 
 class GeoapifyGeocodingProvider(GeocodingProvider):
-    """Geoapify Places Autocomplete, Forward Search, and Reverse Geocoding adapter."""
+    """Geoapify Places Autocomplete + OSM Photon enrichment & fallback adapter."""
 
     provider_name = "geoapify"
     _BASE_URL = "https://api.geoapify.com/v1/geocode"
@@ -299,32 +399,82 @@ class GeoapifyGeocodingProvider(GeocodingProvider):
         params: dict[str, Any] = {
             "text": cleaned,
             "filter": "countrycode:in",
+            "lang": "en",
             "format": "json",
-            "limit": 6,
+            "limit": 10,
             "apiKey": self.api_key,
         }
         if lat is not None and lng is not None:
             _validate_coord(lat, lng, "bias coordinate")
             params["bias"] = f"proximity:{lng},{lat}"
 
-        data = await _http_request_json(
+        geo_task = _http_request_json(
             "GET",
             f"{self._BASE_URL}/autocomplete",
             provider_name=self.provider_name,
             params=params,
         )
+        photon_task = _fetch_photon_india(cleaned, lat=lat, lng=lng, limit=8)
+        geo_res, photon_res = await asyncio.gather(geo_task, photon_task, return_exceptions=True)
+
+        geo_exc: Optional[Exception] = geo_res if isinstance(geo_res, Exception) else None
+        geo_raw = geo_res.get("results", []) if isinstance(geo_res, dict) else []
+        photon_items = photon_res if isinstance(photon_res, list) else []
+
         results: list[dict[str, Any]] = []
         seen_coords: set[tuple[float, float]] = set()
-        for raw in data.get("results", []):
+        seen_titles: set[str] = set()
+
+        for raw in geo_raw:
             norm = self._normalize_result(raw)
             if norm is None:
                 continue
-            coord_key = (round(norm["latitude"], 4), round(norm["longitude"], 4))
+            coord_key = (round(norm["latitude"], 3), round(norm["longitude"], 3))
+            title_key = norm["main_text"].strip().lower()
             if coord_key in seen_coords:
                 continue
             seen_coords.add(coord_key)
+            if title_key:
+                seen_titles.add(title_key)
             results.append(norm)
-        return results
+
+        # Fallback to Geoapify forward /search when autocomplete returned very few items
+        if not results and geo_exc is None:
+            try:
+                search_data = await _http_request_json(
+                    "GET",
+                    f"{self._BASE_URL}/search",
+                    provider_name=self.provider_name,
+                    params=params,
+                )
+                for raw in search_data.get("results", []):
+                    norm = self._normalize_result(raw)
+                    if norm is None:
+                        continue
+                    coord_key = (round(norm["latitude"], 3), round(norm["longitude"], 3))
+                    if coord_key in seen_coords:
+                        continue
+                    seen_coords.add(coord_key)
+                    results.append(norm)
+            except Exception:
+                pass
+
+        for item in photon_items:
+            if len(results) >= 12:
+                break
+            coord_key = (round(item["latitude"], 3), round(item["longitude"], 3))
+            title_key = item["main_text"].strip().lower()
+            if coord_key in seen_coords or (title_key and title_key in seen_titles):
+                continue
+            seen_coords.add(coord_key)
+            if title_key:
+                seen_titles.add(title_key)
+            results.append(item)
+
+        if not results and geo_exc is not None:
+            raise geo_exc
+
+        return results[:12]
 
     async def geocode(self, address: str) -> dict[str, Any]:
         cleaned = address.strip()
@@ -460,6 +610,26 @@ class OpenRouteServiceRoutingProvider(RoutingProvider):
                 detail="Routing provider returned zero road distance",
             )
 
+        steps: list[dict[str, Any]] = []
+        for seg in props.get("segments") or []:
+            if not isinstance(seg, dict):
+                continue
+            for st in seg.get("steps") or []:
+                if not isinstance(st, dict):
+                    continue
+                instr = str(st.get("instruction") or "").strip()
+                if not instr:
+                    continue
+                steps.append(
+                    {
+                        "instruction": instr,
+                        "street_name": str(st.get("name") or "").strip() or None,
+                        "distance_meters": round(float(st.get("distance") or 0)),
+                        "duration_seconds": round(float(st.get("duration") or 0)),
+                        "maneuver_type": st.get("type"),
+                    }
+                )
+
         route_coords = [[round(float(pt[1]), 6), round(float(pt[0]), 6)] for pt in raw_coords]
         return {
             "distanceMeters": distance_m,
@@ -472,6 +642,7 @@ class OpenRouteServiceRoutingProvider(RoutingProvider):
             },
             "polyline": None,
             "route_coordinates": route_coords,
+            "steps": steps,
             "provider": self.provider_name,
             "profile": self.profile,
         }
@@ -518,23 +689,65 @@ class DevFallbackMapsProvider(MappingProvider):
         {"place_id": "dev-blr-hsr", "description": "HSR Layout Sector 2, Bengaluru, Karnataka", "lat": 12.9121, "lng": 77.6446},
         {"place_id": "dev-blr-etv", "description": "Embassy TechVillage, Bengaluru, Karnataka", "lat": 12.9317, "lng": 77.6914},
         {"place_id": "dev-blr-majestic", "description": "Majestic Bus Stand, Bengaluru, Karnataka", "lat": 12.9779, "lng": 77.5724},
+        {"place_id": "dev-del-cp", "description": "Connaught Place (Rajiv Chowk Metro), New Delhi, Delhi", "lat": 28.6315, "lng": 77.2167},
+        {"place_id": "dev-del-hk", "description": "Hauz Khas Metro Station, New Delhi, Delhi", "lat": 28.5434, "lng": 77.2067},
+        {"place_id": "dev-del-saket", "description": "Select Citywalk Mall, Saket, New Delhi, Delhi", "lat": 28.5286, "lng": 77.2190},
+        {"place_id": "dev-del-karolbagh", "description": "Karol Bagh Market, New Delhi, Delhi", "lat": 28.6514, "lng": 77.1907},
+        {"place_id": "dev-del-noida18", "description": "Noida Sector 18 Metro, Noida, Uttar Pradesh", "lat": 28.5708, "lng": 77.3260},
+        {"place_id": "dev-del-cyberhub", "description": "DLF CyberHub, Gurugram, Haryana", "lat": 28.4950, "lng": 77.0895},
+        {"place_id": "dev-mum-bandra", "description": "Bandra West Linking Road, Mumbai, Maharashtra", "lat": 19.0596, "lng": 72.8295},
+        {"place_id": "dev-mum-andheri", "description": "Andheri Railway Station West, Mumbai, Maharashtra", "lat": 19.1197, "lng": 72.8464},
+        {"place_id": "dev-mum-bkc", "description": "Bandra Kurla Complex (BKC), Mumbai, Maharashtra", "lat": 19.0653, "lng": 72.8676},
+        {"place_id": "dev-mum-dadar", "description": "Dadar TT Circle, Mumbai, Maharashtra", "lat": 19.0178, "lng": 72.8478},
         {"place_id": "dev-hyd-hitec", "description": "HITEC City Cyber Towers, Hyderabad, Telangana", "lat": 17.4483, "lng": 78.3812},
-        {"place_id": "dev-hyd-banjara", "description": "Banjara Hills, Hyderabad, Telangana", "lat": 17.4156, "lng": 78.4347},
-        {"place_id": "dev-jpr-miroad", "description": "MI Road, Jaipur, Rajasthan", "lat": 26.9157, "lng": 75.8055},
+        {"place_id": "dev-hyd-banjara", "description": "Banjara Hills Road No 1, Hyderabad, Telangana", "lat": 17.4156, "lng": 78.4347},
+        {"place_id": "dev-hyd-madhapur", "description": "Madhapur Metro Station, Hyderabad, Telangana", "lat": 17.4375, "lng": 78.3982},
+        {"place_id": "dev-pun-shivaji", "description": "Shivajinagar Bus Stand, Pune, Maharashtra", "lat": 18.5314, "lng": 73.8446},
+        {"place_id": "dev-pun-kp", "description": "Koregaon Park Lane 7, Pune, Maharashtra", "lat": 18.5362, "lng": 73.8939},
+        {"place_id": "dev-pun-hinjewadi", "description": "Hinjewadi Phase 1 IT Park, Pune, Maharashtra", "lat": 18.5913, "lng": 73.7389},
+        {"place_id": "dev-jpr-miroad", "description": "MI Road Panch Batti, Jaipur, Rajasthan", "lat": 26.9157, "lng": 75.8055},
+        {"place_id": "dev-jpr-malviya", "description": "World Trade Park, Malviya Nagar, Jaipur, Rajasthan", "lat": 26.8549, "lng": 75.8047},
+        {"place_id": "dev-jpr-vaishali", "description": "Vaishali Nagar Amrapali Circle, Jaipur, Rajasthan", "lat": 26.9125, "lng": 75.7441},
+        {"place_id": "dev-lko-hazrat", "description": "Hazratganj Crossing, Lucknow, Uttar Pradesh", "lat": 26.8506, "lng": 80.9499},
+        {"place_id": "dev-lko-gomti", "description": "Gomti Nagar Patrakarpuram, Lucknow, Uttar Pradesh", "lat": 26.8546, "lng": 80.9963},
+        {"place_id": "dev-lko-charbagh", "description": "Charbagh Railway Station, Lucknow, Uttar Pradesh", "lat": 26.8318, "lng": 80.9212},
+        {"place_id": "dev-ind-vijaynagar", "description": "Vijay Nagar Square, Indore, Madhya Pradesh", "lat": 22.7533, "lng": 75.8937},
+        {"place_id": "dev-ind-palasia", "description": "Palasia Square AB Road, Indore, Madhya Pradesh", "lat": 22.7244, "lng": 75.8839},
+        {"place_id": "dev-ind-rajwada", "description": "Rajwada Palace Chowk, Indore, Madhya Pradesh", "lat": 22.7186, "lng": 75.8549},
+        {"place_id": "dev-bpl-mpnagar", "description": "MP Nagar Zone 1, Bhopal, Madhya Pradesh", "lat": 23.2332, "lng": 77.4344},
+        {"place_id": "dev-chd-sec17", "description": "Sector 17 Plaza, Chandigarh", "lat": 30.7398, "lng": 76.7827},
     ]
 
     async def search_places(
         self, query: str, lat: Optional[float] = None, lng: Optional[float] = None
     ) -> list[dict[str, Any]]:
         q = query.strip().lower()
-        matches = [p for p in self._PLACES if q in p["description"].lower()]
+        tokens = [tok for tok in q.split() if tok]
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for p in self._PLACES:
+            desc_l = p["description"].lower()
+            words = desc_l.replace(",", " ").split()
+            prefix_match = any(w.startswith(q) for w in words)
+            all_toks = all(t in desc_l for t in tokens)
+            if not (q in desc_l or all_toks):
+                continue
+            dist_penalty = (
+                haversine_km(lat, lng, p["lat"], p["lng"]) * 0.01
+                if lat is not None and lng is not None
+                else 0.0
+            )
+            score = (0.0 if prefix_match else 5.0) + dist_penalty
+            scored.append((score, p))
+
+        scored.sort(key=lambda item: item[0])
+        matches = [p for _, p in scored[:10]]
         if not matches:
             matches = [
                 {
                     "place_id": f"dev-query-{q[:12]}",
-                    "description": f"{query.strip()}, Bengaluru, India",
-                    "lat": lat or 12.9716,
-                    "lng": lng or 77.5946,
+                    "description": f"{query.strip()}, India",
+                    "lat": lat or 28.6139,
+                    "lng": lng or 77.2090,
                 }
             ]
         return [
@@ -545,6 +758,7 @@ class DevFallbackMapsProvider(MappingProvider):
                 "secondary_text": ", ".join(p["description"].split(",")[1:]).strip(),
                 "latitude": p["lat"],
                 "longitude": p["lng"],
+                "result_type": "place",
             }
             for p in matches
         ]
@@ -616,6 +830,34 @@ class DevFallbackMapsProvider(MappingProvider):
             [round(origin_lat + 0.75 * d_lat + offset * 0.4, 6), round(origin_lng + 0.75 * d_lng - offset * 0.3, 6)],
             [round(dest_lat, 6), round(dest_lng, 6)],
         ]
+        ns = "North" if d_lat >= 0 else "South"
+        ew = "East" if d_lng >= 0 else "West"
+        heading = f"{ns}{ew}".lower()
+        leg1_m = max(30, round(distance_m * 0.35))
+        leg2_m = max(20, distance_m - leg1_m)
+        steps = [
+            {
+                "instruction": f"Head {heading} on approach road",
+                "street_name": "Main Approach Road",
+                "distance_meters": leg1_m,
+                "duration_seconds": max(20, round(duration_s * 0.35)),
+                "maneuver_type": 11,
+            },
+            {
+                "instruction": "Continue straight along primary corridor toward destination",
+                "street_name": "City Arterial Road",
+                "distance_meters": leg2_m,
+                "duration_seconds": max(20, round(duration_s * 0.65)),
+                "maneuver_type": 6,
+            },
+            {
+                "instruction": "Arrive at destination pin",
+                "street_name": None,
+                "distance_meters": 0,
+                "duration_seconds": 0,
+                "maneuver_type": 10,
+            },
+        ]
         return {
             "distanceMeters": distance_m,
             "durationSeconds": duration_s,
@@ -627,6 +869,7 @@ class DevFallbackMapsProvider(MappingProvider):
             },
             "polyline": None,
             "route_coordinates": route_coords,
+            "steps": steps,
             "provider": self.provider_name,
             "profile": "dev_simulated",
         }

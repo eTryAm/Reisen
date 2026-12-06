@@ -7,7 +7,10 @@ import {
   AlertTriangle,
   Bike,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  ExternalLink,
   IndianRupee,
   KeyRound,
   MapPin,
@@ -15,6 +18,7 @@ import {
   Phone,
   Radio,
   RefreshCw,
+  Route,
   Satellite,
   Star,
   User,
@@ -50,9 +54,15 @@ import {
   useUpdateCaptainLocation,
 } from "@/hooks/useCaptain";
 import { useReisenSocket } from "@/hooks/useReisenSocket";
-import { CaptainRideOffer } from "@/types";
+import { CaptainRideOffer, RouteStep } from "@/types";
 import { cn, formatDistance, formatDuration, formatINR } from "@/lib/utils";
 import { toast } from "@/components/ui/Toast";
+
+function formatStepDistance(meters: number): string {
+  if (!meters || meters <= 0) return "";
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  return `${(meters / 1000).toFixed(1)} km`;
+}
 
 function haversineMeters(
   lat1: number,
@@ -80,12 +90,16 @@ function OfferCard({
   offer,
   onAccept,
   onDecline,
+  onPreview,
+  isPreviewed,
   accepting,
   declining,
 }: {
   offer: CaptainRideOffer;
   onAccept: (requestId: string) => void;
   onDecline: (requestId: string) => void;
+  onPreview: (requestId: string) => void;
+  isPreviewed: boolean;
   accepting: boolean;
   declining: boolean;
 }) {
@@ -109,7 +123,12 @@ function OfferCard({
     circumference - (Math.min(secondsLeft, totalWindow) / totalWindow) * circumference;
 
   return (
-    <Card className="border-2 border-brand-500 shadow-hover animate-slide-up">
+    <Card
+      className={cn(
+        "border-2 shadow-hover animate-slide-up transition-colors",
+        isPreviewed ? "border-brand-500" : "border-brand-200"
+      )}
+    >
       <CardHeader className="flex flex-row items-center justify-between pb-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -117,6 +136,19 @@ function OfferCard({
             {offer.city_name && (
               <Badge variant="default">{offer.city_name}</Badge>
             )}
+            <button
+              type="button"
+              onClick={() => onPreview(offer.request_id)}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors",
+                isPreviewed
+                  ? "bg-brand-100 text-brand-700"
+                  : "bg-surface-secondary text-text-secondary hover:text-brand-600"
+              )}
+            >
+              <Route className="h-3 w-3" />
+              {isPreviewed ? "Route Shown on Map" : "Show Route on Map"}
+            </button>
           </div>
           <CardTitle className="mt-2 text-xl">
             Estimated Earning: {formatINR(offer.estimated_earning_paise)}
@@ -291,6 +323,32 @@ export default function CaptainDashboardPage() {
   const [navRouteCoords, setNavRouteCoords] = React.useState<number[][] | null>(
     null
   );
+  const [navRouteMeta, setNavRouteMeta] = React.useState<{
+    distanceKm: number;
+    durationMinutes: number;
+    steps: RouteStep[];
+    leg: "pickup" | "dropoff";
+    updatedAt: string;
+  } | null>(null);
+  const [showRoadmapSteps, setShowRoadmapSteps] = React.useState(false);
+  const [selectedOfferId, setSelectedOfferId] = React.useState<string | null>(
+    null
+  );
+
+  // Use live browser GPS if available, otherwise fall back to last persisted captain coords
+  const effectiveCaptainLoc = React.useMemo(() => {
+    if (captainGps) return captainGps;
+    if (
+      profile?.current_latitude != null &&
+      profile?.current_longitude != null
+    ) {
+      return {
+        lat: profile.current_latitude,
+        lng: profile.current_longitude,
+      };
+    }
+    return null;
+  }, [captainGps, profile?.current_latitude, profile?.current_longitude]);
 
   // Watch & throttle live GPS pings while online (configurable interval + movement threshold)
   const { mutate: postLocation } = updateLocation;
@@ -397,52 +455,130 @@ export default function CaptainDashboardPage() {
     postLocation,
   ]);
 
-  // Fetch road navigation leg (Captain -> Pickup before start, Captain -> Drop-off in progress)
+  // Dynamically fetch live turn-by-turn road navigation leg as Captain moves
   const { mutateAsync: fetchNavRoute } = calculateRoute;
-  const lastRouteReqRef = React.useRef<string>("");
+  const lastRouteReqRef = React.useRef<{
+    rideId: string;
+    status: string;
+    lat: number;
+    lng: number;
+  } | null>(null);
   React.useEffect(() => {
-    if (!activeRide || !captainGps) {
-      if (!activeRide) setNavRouteCoords(null);
-      return;
-    }
-    const targetLat =
-      activeRide.status === "IN_PROGRESS"
-        ? activeRide.destination_latitude
-        : activeRide.pickup_latitude;
-    const targetLng =
-      activeRide.status === "IN_PROGRESS"
-        ? activeRide.destination_longitude
-        : activeRide.pickup_longitude;
-
-    if (
-      haversineMeters(captainGps.lat, captainGps.lng, targetLat, targetLng) < 60
-    ) {
-      setNavRouteCoords(activeRide.route_coordinates ?? null);
+    if (!activeRide) {
+      lastRouteReqRef.current = null;
+      setNavRouteCoords(null);
+      setNavRouteMeta(null);
+      setShowRoadmapSteps(false);
       return;
     }
 
-    const sig = `${activeRide.ride_id}:${activeRide.status}:${captainGps.lat.toFixed(
-      3
-    )},${captainGps.lng.toFixed(3)}`;
-    if (sig === lastRouteReqRef.current) return;
-    lastRouteReqRef.current = sig;
+    const isDropoffLeg = activeRide.status === "IN_PROGRESS";
+    const leg: "pickup" | "dropoff" = isDropoffLeg ? "dropoff" : "pickup";
+    const targetLat = isDropoffLeg
+      ? activeRide.destination_latitude
+      : activeRide.pickup_latitude;
+    const targetLng = isDropoffLeg
+      ? activeRide.destination_longitude
+      : activeRide.pickup_longitude;
+
+    if (!effectiveCaptainLoc) {
+      if (isDropoffLeg) {
+        setNavRouteCoords(activeRide.route_coordinates ?? null);
+        setNavRouteMeta({
+          distanceKm: activeRide.estimated_distance_km,
+          durationMinutes: activeRide.estimated_duration_minutes,
+          steps: [],
+          leg,
+          updatedAt: new Date().toLocaleTimeString("en-IN", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        });
+      }
+      return;
+    }
+
+    const distM = haversineMeters(
+      effectiveCaptainLoc.lat,
+      effectiveCaptainLoc.lng,
+      targetLat,
+      targetLng
+    );
+
+    if (distM < 60) {
+      setNavRouteCoords(isDropoffLeg ? activeRide.route_coordinates ?? null : null);
+      setNavRouteMeta({
+        distanceKm: Number((distM / 1000).toFixed(2)),
+        durationMinutes: 1,
+        steps: [
+          {
+            instruction: isDropoffLeg
+              ? "You have arrived near the Drop-off pin"
+              : "You have arrived at Pickup — ask passenger for 4-digit PIN",
+            street_name: null,
+            distance_meters: Math.round(distM),
+            duration_seconds: 15,
+          },
+        ],
+        leg,
+        updatedAt: new Date().toLocaleTimeString("en-IN", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+      });
+      return;
+    }
+
+    const prevReq = lastRouteReqRef.current;
+    const movedEnough =
+      !prevReq ||
+      prevReq.rideId !== activeRide.ride_id ||
+      prevReq.status !== activeRide.status ||
+      haversineMeters(
+        prevReq.lat,
+        prevReq.lng,
+        effectiveCaptainLoc.lat,
+        effectiveCaptainLoc.lng
+      ) >= 55;
+
+    if (!movedEnough) return;
+    lastRouteReqRef.current = {
+      rideId: activeRide.ride_id,
+      status: activeRide.status,
+      lat: effectiveCaptainLoc.lat,
+      lng: effectiveCaptainLoc.lng,
+    };
 
     let cancelled = false;
     fetchNavRoute({
-      pickup: { latitude: captainGps.lat, longitude: captainGps.lng },
+      pickup: {
+        latitude: effectiveCaptainLoc.lat,
+        longitude: effectiveCaptainLoc.lng,
+      },
       destination: { latitude: targetLat, longitude: targetLng },
     })
       .then((res) => {
-        if (!cancelled) setNavRouteCoords(res.route_coordinates);
+        if (cancelled) return;
+        setNavRouteCoords(res.route_coordinates);
+        setNavRouteMeta({
+          distanceKm: res.distance_km,
+          durationMinutes: res.duration_minutes,
+          steps: res.steps ?? [],
+          leg,
+          updatedAt: new Date().toLocaleTimeString("en-IN", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        });
       })
       .catch(() => {
-        // Fallback visually to booking route polyline cleanly
+        // Fallback smoothly using known trip route or straight-line ETA
       });
 
     return () => {
       cancelled = true;
     };
-  }, [activeRide, captainGps, fetchNavRoute]);
+  }, [activeRide, effectiveCaptainLoc, fetchNavRoute]);
 
   const handleToggleOnline = (checked: boolean) => {
     if (checked && !isApproved) {
@@ -476,10 +612,14 @@ export default function CaptainDashboardPage() {
     if (typeof window !== "undefined" && navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lng = Number(pos.coords.longitude.toFixed(6));
+          setCaptainGps({ lat, lng, accuracy: pos.coords.accuracy });
+          setGpsState(pos.coords.accuracy > 150 ? "low_accuracy" : "active");
           updateLocation.mutate(
             {
-              latitude: Number(pos.coords.latitude.toFixed(6)),
-              longitude: Number(pos.coords.longitude.toFixed(6)),
+              latitude: lat,
+              longitude: lng,
               accuracy_meters: pos.coords.accuracy,
               ride_id: activeRide?.ride_id ?? null,
             },
@@ -646,18 +786,16 @@ export default function CaptainDashboardPage() {
                 </Badge>
               </Link>
               <Link
-                href="/captain/profile#step-kyc"
+                href="/captain/documents"
                 className="flex items-center justify-between rounded-xl border border-amber-200 bg-white p-3.5 hover:border-brand-400"
               >
-                <span className="font-medium">3. Driving Licence</span>
+                <span className="font-medium">3. Aadhaar, DL / Declaration</span>
                 <Badge
-                  variant={
-                    (profile.documents?.length ?? 0) > 0 ? "success" : "warning"
-                  }
+                  variant={profile.kyc_complete ? "success" : "warning"}
                 >
-                  {(profile.documents?.length ?? 0) > 0
-                    ? `${profile.documents?.length} uploaded`
-                    : "1 doc needed"}
+                  {profile.kyc_complete
+                    ? "Complete"
+                    : `${profile.documents?.length ?? 0} uploaded`}
                 </Badge>
               </Link>
             </div>
@@ -669,7 +807,7 @@ export default function CaptainDashboardPage() {
               {profile.online_block_reason
                 ? ` — ${profile.online_block_reason}`
                 : ""}{" "}
-              (Only Driving Licence upload is needed for Admin approval).
+              (Upload Aadhaar Front &amp; Back, Driving Licence or No-Licence Statement, and accept the declaration on KYC Documents).
             </p>
           </CardContent>
         </Card>
@@ -739,43 +877,143 @@ export default function CaptainDashboardPage() {
           </div>
           {isOnline && (
             <p className="w-full text-[11px] text-text-muted">
-              Browser GPS tracking updates while this tab stays open and wakes cleanly on reconnect; it pauses if the browser or phone screen is suspended.
+              {gpsState === "denied"
+                ? "Location permission is blocked in your browser — allow GPS access so riders & your live roadmap update automatically."
+                : "Live GPS updates continuously while this tab stays open and dynamically recalculates your road path."}
             </p>
           )}
         </CardContent>
       </Card>
 
-      {/* Captain Live Navigation & Offer Map */}
+      {/* Captain Live Dynamic Roadmap & Offer Map */}
       {(isOnline || activeRide) && (
-        <Card className="overflow-hidden">
-          <CardHeader className="flex flex-row items-center justify-between pb-3">
+        <Card className="overflow-hidden border-2 border-slate-200">
+          <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-2 pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <Navigation className="h-4 w-4 text-brand-500" />
               {activeRide
                 ? activeRide.status === "IN_PROGRESS"
-                  ? "Live Navigation to Drop-off"
-                  : "Live Navigation to Pickup"
-                : "Live Area & Incoming Ride Requests"}
+                  ? "Dynamic Roadmap to Drop-off"
+                  : "Dynamic Roadmap to Pickup"
+                : "Live Area & Incoming Ride Route Preview"}
             </CardTitle>
-            {calculateRoute.isPending && (
-              <Badge variant="brand">Calculating route...</Badge>
-            )}
+            <div className="flex items-center gap-2">
+              {navRouteMeta?.updatedAt && activeRide && (
+                <span className="text-[11px] text-text-muted">
+                  Synced {navRouteMeta.updatedAt}
+                </span>
+              )}
+              {calculateRoute.isPending && (
+                <Badge variant="brand">Recalculating route...</Badge>
+              )}
+            </div>
           </CardHeader>
-          <CardContent className="p-0 px-5 pb-5">
+          <CardContent className="space-y-3 p-0 px-5 pb-5">
+            {activeRide && (
+              <div className="rounded-xl bg-slate-950 p-3.5 text-white shadow-sm space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={cn(
+                        "h-2.5 w-2.5 shrink-0 rounded-full",
+                        activeRide.status === "IN_PROGRESS"
+                          ? "bg-brand-400"
+                          : "bg-blue-400"
+                      )}
+                    />
+                    <p className="truncate text-xs font-semibold text-slate-200">
+                      {activeRide.status === "IN_PROGRESS"
+                        ? `Drop-off: ${activeRide.destination_address}`
+                        : `Pickup: ${activeRide.pickup_address}`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="rounded-lg bg-brand-500/20 px-2.5 py-1 text-xs font-bold text-brand-300">
+                      {formatDistance(
+                        navRouteMeta?.distanceKm ??
+                          activeRide.estimated_distance_km
+                      )}{" "}
+                      •{" "}
+                      {formatDuration(
+                        navRouteMeta?.durationMinutes ??
+                          activeRide.estimated_duration_minutes
+                      )}
+                    </span>
+                  </div>
+                </div>
+
+                {navRouteMeta?.steps && navRouteMeta.steps.length > 0 ? (
+                  <div className="space-y-2 border-t border-slate-800 pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs">
+                        <Route className="h-4 w-4 shrink-0 text-brand-400" />
+                        <span className="font-semibold text-white">
+                          Next: {navRouteMeta.steps[0].instruction}
+                        </span>
+                        {navRouteMeta.steps[0].distance_meters > 0 && (
+                          <span className="text-slate-400">
+                            ({formatStepDistance(navRouteMeta.steps[0].distance_meters)})
+                          </span>
+                        )}
+                      </div>
+                      {navRouteMeta.steps.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowRoadmapSteps((p) => !p)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-brand-300 hover:bg-slate-700"
+                        >
+                          {showRoadmapSteps
+                            ? "Hide Steps"
+                            : `Roadmap (${navRouteMeta.steps.length} steps)`}
+                          {showRoadmapSteps ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {showRoadmapSteps && (
+                      <ol className="max-h-48 space-y-1.5 overflow-y-auto rounded-lg bg-slate-900/90 p-2.5 text-xs">
+                        {navRouteMeta.steps.map((st, idx) => (
+                          <li
+                            key={`${idx}-${st.instruction}`}
+                            className="flex items-start justify-between gap-3 border-b border-slate-800/70 pb-1.5 last:border-0 last:pb-0"
+                          >
+                            <span className="text-slate-200">
+                              <strong className="mr-1.5 text-brand-400">
+                                {idx + 1}.
+                              </strong>
+                              {st.instruction}
+                            </span>
+                            {st.distance_meters > 0 && (
+                              <span className="shrink-0 font-mono text-[11px] text-slate-400">
+                                {formatStepDistance(st.distance_meters)}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </div>
+                ) : !effectiveCaptainLoc ? (
+                  <p className="border-t border-slate-800 pt-2 text-[11px] text-amber-300">
+                    Waiting for GPS signal to plot turn-by-turn path from your bike to{" "}
+                    {activeRide.status === "IN_PROGRESS" ? "drop-off" : "pickup"}. Tap &ldquo;Update GPS Ping&rdquo; above if prompted.
+                  </p>
+                ) : null}
+              </div>
+            )}
+
             <CaptainNavigationMap
-              captainLocation={
-                captainGps ||
-                (profile?.current_latitude != null &&
-                profile?.current_longitude != null
-                  ? {
-                      lat: profile.current_latitude,
-                      lng: profile.current_longitude,
-                    }
-                  : null)
-              }
+              captainLocation={effectiveCaptainLoc}
               activeRide={activeRide}
               offers={offers}
+              selectedOfferId={selectedOfferId}
               routeCoordinates={navRouteCoords}
+              remainingDistanceKm={navRouteMeta?.distanceKm ?? null}
+              remainingDurationMinutes={navRouteMeta?.durationMinutes ?? null}
             />
           </CardContent>
         </Card>
@@ -983,30 +1221,52 @@ export default function CaptainDashboardPage() {
             )}
 
             <div className="flex flex-wrap gap-3">
-              <a
-                href={(() => {
-                  const destLat =
-                    activeRide.status === "IN_PROGRESS"
-                      ? activeRide.destination_latitude
-                      : activeRide.pickup_latitude;
-                  const destLng =
-                    activeRide.status === "IN_PROGRESS"
-                      ? activeRide.destination_longitude
-                      : activeRide.pickup_longitude;
-                  const startLat = captainGps?.lat ?? profile?.current_latitude;
-                  const startLng = captainGps?.lng ?? profile?.current_longitude;
-                  if (startLat != null && startLng != null) {
-                    return `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${startLat}%2C${startLng}%3B${destLat}%2C${destLng}`;
-                  }
-                  return `https://www.openstreetmap.org/?mlat=${destLat}&mlon=${destLng}#map=16/${destLat}/${destLng}`;
-                })()}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-lg border border-surface-border bg-surface-primary px-5 text-sm font-medium text-text-primary transition-colors hover:bg-surface-secondary"
-              >
-                <Navigation className="h-4 w-4 text-brand-500" />
-                Open OSM Route ({activeRide.status === "IN_PROGRESS" ? "Drop-off" : "Pickup"})
-              </a>
+              {(() => {
+                const destLat =
+                  activeRide.status === "IN_PROGRESS"
+                    ? activeRide.destination_latitude
+                    : activeRide.pickup_latitude;
+                const destLng =
+                  activeRide.status === "IN_PROGRESS"
+                    ? activeRide.destination_longitude
+                    : activeRide.pickup_longitude;
+                const startLat = effectiveCaptainLoc?.lat;
+                const startLng = effectiveCaptainLoc?.lng;
+                const osmHref =
+                  startLat != null && startLng != null
+                    ? `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${startLat}%2C${startLng}%3B${destLat}%2C${destLng}`
+                    : `https://www.openstreetmap.org/?mlat=${destLat}&mlon=${destLng}#map=16/${destLat}/${destLng}`;
+                const gmapsHref =
+                  startLat != null && startLng != null
+                    ? `https://www.google.com/maps/dir/?api=1&origin=${startLat},${startLng}&destination=${destLat},${destLng}&travelmode=two-wheeler`
+                    : `https://www.google.com/maps/dir/?api=1&destination=${destLat},${destLng}&travelmode=two-wheeler`;
+                const targetLabel =
+                  activeRide.status === "IN_PROGRESS" ? "Drop-off" : "Pickup";
+
+                return (
+                  <>
+                    <a
+                      href={gmapsHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-lg border border-brand-300 bg-brand-50 px-4 text-sm font-semibold text-brand-700 transition-colors hover:bg-brand-100"
+                    >
+                      <Navigation className="h-4 w-4" />
+                      Navigate ({targetLabel})
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                    <a
+                      href={osmHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-lg border border-surface-border bg-surface-primary px-4 text-sm font-medium text-text-primary transition-colors hover:bg-surface-secondary"
+                    >
+                      <MapPin className="h-4 w-4 text-brand-500" />
+                      Open OSM Map
+                    </a>
+                  </>
+                );
+              })()}
 
               {activeRide.status === "CAPTAIN_ASSIGNED" && (
                 <>
@@ -1072,10 +1332,16 @@ export default function CaptainDashboardPage() {
       {/* Incoming Ride Offers Queue */}
       {!activeRide && isOnline && isApproved && offers.length > 0 && (
         <div className="space-y-4">
-          {offers.map((offer) => (
+          {offers.map((offer, idx) => (
             <OfferCard
               key={offer.request_id}
               offer={offer}
+              isPreviewed={
+                selectedOfferId
+                  ? selectedOfferId === offer.request_id
+                  : idx === 0
+              }
+              onPreview={(id) => setSelectedOfferId(id)}
               accepting={
                 acceptOffer.isPending &&
                 acceptOffer.variables === offer.request_id
@@ -1112,13 +1378,31 @@ export default function CaptainDashboardPage() {
             </h2>
             <p className="mt-1.5 max-w-md text-sm text-text-secondary">
               {!isApproved
-                ? "Once an admin verifies your KYC documents and approves your account, you can go online and accept rides."
+                ? profile?.kyc_complete
+                  ? "Your KYC documents and declaration are submitted! Once an admin verifies and approves your account, you can go online."
+                  : "Complete your Profile, Two-Wheeler details, Aadhaar Front & Back, and Licence / Declaration so an admin can approve your account."
                 : isOnline
                 ? `Listening for live ride requests in ${
                     profile?.city_name || "your city"
                   }. New offers will appear automatically.`
                 : "Toggle your duty switch above to go online and start receiving bike ride requests."}
             </p>
+            {!isApproved && profile && (
+              <div className="mt-4 flex flex-wrap justify-center gap-2.5">
+                <Link href="/captain/profile">
+                  <Button size="sm" variant="outline">
+                    Profile &amp; Vehicle
+                  </Button>
+                </Link>
+                <Link href="/captain/documents">
+                  <Button size="sm">
+                    {profile.kyc_complete
+                      ? "View Submitted KYC"
+                      : "Complete KYC & Declaration"}
+                  </Button>
+                </Link>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

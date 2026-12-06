@@ -1305,3 +1305,111 @@ async def test_captain_aadhaar_declaration_and_db_document_streaming(client, tes
             p.unlink(missing_ok=True)
 
 
+@pytest.mark.asyncio
+async def test_captain_full_profile_and_vehicle_storage_for_admin_audit(
+    client, test_db: AsyncSession
+):
+    from datetime import datetime, timezone
+    from app.models.city import City
+
+    role_map = await seed_roles_and_permissions(test_db)
+    admin_user = User(
+        mobile_number="9900000311",
+        email="supadmin.auditcap@reisen.in",
+        hashed_password=hash_password("Admin@Reisen123"),
+        user_type=UserType.admin,
+        is_active=True,
+        is_verified=True,
+    )
+    city = City(
+        name="Indore",
+        state="Madhya Pradesh",
+        slug="indore-audit",
+        timezone="Asia/Kolkata",
+        is_active=True,
+        is_operationally_authorized=True,
+        authorized_at=datetime.now(timezone.utc),
+    )
+    test_db.add_all([admin_user, city])
+    await test_db.flush()
+    test_db.add(UserRole(user_id=admin_user.id, role_id=role_map["Super Admin"].id, city_id=None))
+    city_id = str(city.id)
+    await test_db.commit()
+
+    admin_headers = {
+        "Authorization": f"Bearer {create_access_token(subject=str(admin_user.id), extra_claims={'user_type': 'admin'})}"
+    }
+
+    reg_res = await client.post(
+        "/api/v1/auth/captain/register",
+        json={
+            "full_name": "Arjun Patidar",
+            "mobile_number": "9900000312",
+            "email": "arjun.patidar@reisen.in",
+            "password": "Password@123",
+        },
+    )
+    assert reg_res.status_code == 201, reg_res.text
+    cap_tok = reg_res.json()["access_token"]
+    cap_headers = {"Authorization": f"Bearer {cap_tok}"}
+
+    upd_res = await client.put(
+        "/api/v1/captains/me",
+        json={
+            "full_name": "Arjun Patidar Indore",
+            "email": "arjun.updated@reisen.in",
+            "mobile_number": "+919900000312",
+            "city_id": city_id,
+        },
+        headers=cap_headers,
+    )
+    assert upd_res.status_code == 200, upd_res.text
+    cap_id = upd_res.json()["id"]
+
+    # Register initial bike then update with a new active registration -> active bike must lead vehicles[0]
+    v1 = await client.post(
+        "/api/v1/captains/me/vehicle",
+        json={
+            "registration_number": "MP-09-AB-1111",
+            "make": "Hero",
+            "model": "Splendor Plus",
+            "color": "Black",
+            "year": 2021,
+            "vehicle_type": "motorcycle",
+        },
+        headers=cap_headers,
+    )
+    assert v1.status_code == 200
+
+    v2 = await client.post(
+        "/api/v1/captains/me/vehicle",
+        json={
+            "registration_number": "MP-09-XY-9876",
+            "make": "Honda",
+            "model": "Shine 125",
+            "color": "Matte Axis Grey",
+            "year": 2025,
+            "vehicle_type": "motorcycle",
+        },
+        headers=cap_headers,
+    )
+    assert v2.status_code == 200, v2.text
+
+    # Admin inspects captain record -> ALL personal, city, and active vehicle details present
+    admin_list = await client.get("/api/v1/admin/captains", headers=admin_headers)
+    assert admin_list.status_code == 200
+    target = next(c for c in admin_list.json() if c["id"] == cap_id)
+    assert target["full_name"] == "Arjun Patidar Indore"
+    assert target["email"] == "arjun.updated@reisen.in"
+    assert target["mobile_number"] == "9900000312"
+    assert target["city_id"] == city_id
+    assert target["city_name"] == "Indore"
+    assert target["vehicles"][0]["registration_number"] == "MP-09-XY-9876"
+    assert target["vehicles"][0]["make"] == "Honda"
+    assert target["vehicles"][0]["model"] == "Shine 125"
+    assert target["vehicles"][0]["color"] == "Matte Axis Grey"
+    assert target["vehicles"][0]["year"] == 2025
+    assert target["vehicles"][0]["is_active"] is True
+
+
+

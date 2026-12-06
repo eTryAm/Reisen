@@ -35,6 +35,7 @@ import {
 } from "@/hooks/useAdmin";
 import { toast } from "@/components/ui/Toast";
 import { apiClient } from "@/lib/api-client";
+import { formatINR } from "@/lib/utils";
 import { useAdminScopeStore } from "@/store/adminScopeStore";
 import { Captain, CaptainDocument, CaptainStatus } from "@/types";
 
@@ -341,6 +342,11 @@ export default function AdminCaptainsPage() {
                         <p className="font-semibold text-text-primary">
                           {cap.full_name || "Unnamed Captain"}
                         </p>
+                        {cap.email && (
+                          <p className="text-xs text-text-secondary truncate max-w-[190px]">
+                            {cap.email}
+                          </p>
+                        )}
                         {cap.vehicles?.[0]?.registration_number && (
                           <p className="font-mono text-xs text-text-muted">
                             {cap.vehicles[0].registration_number}
@@ -371,6 +377,11 @@ export default function AdminCaptainsPage() {
                           >
                             {cap.documents_status?.replace("_", " ") ??
                               `${cap.documents?.length ?? 0} docs`}
+                          </Badge>
+                          <Badge
+                            variant={cap.kyc_complete ? "success" : "warning"}
+                          >
+                            {cap.kyc_complete ? "KYC Ready" : "KYC Pending"}
                           </Badge>
                           {cap.has_driving_license === false && (
                             <Badge
@@ -625,29 +636,75 @@ export default function AdminCaptainsPage() {
           <div className="space-y-5 text-sm max-h-[75vh] overflow-y-auto pr-1">
             <div className="grid gap-3 rounded-xl bg-surface-secondary p-4 sm:grid-cols-2">
               <p>
+                <span className="text-text-secondary">Mobile:</span>{" "}
+                <span className="font-semibold">
+                  {viewTarget.mobile_number || "Not added"}
+                </span>
+              </p>
+              <p>
+                <span className="text-text-secondary">Email:</span>{" "}
+                <span className="font-semibold break-all">
+                  {viewTarget.email || "Not provided"}
+                </span>
+              </p>
+              <p>
                 <span className="text-text-secondary">City:</span>{" "}
                 <span className="font-semibold">
                   {viewTarget.city_name || "Unassigned"}
                 </span>
               </p>
               <p>
-                <span className="text-text-secondary">Status:</span>{" "}
+                <span className="text-text-secondary">Account Status:</span>{" "}
                 <span className="font-semibold capitalize">
                   {viewTarget.status.replace("_", " ")}
                 </span>
               </p>
               <p>
-                <span className="text-text-secondary">Total Rides:</span>{" "}
-                <span className="font-semibold">{viewTarget.total_rides}</span>
-              </p>
-              <p>
-                <span className="text-text-secondary">Vehicle:</span>{" "}
+                <span className="text-text-secondary">Joined On:</span>{" "}
                 <span className="font-semibold">
-                  {viewTarget.vehicles?.[0]
-                    ? `${viewTarget.vehicles[0].make} ${viewTarget.vehicles[0].model} (${viewTarget.vehicles[0].registration_number})`
-                    : "Not registered"}
+                  {viewTarget.created_at
+                    ? new Date(viewTarget.created_at).toLocaleDateString("en-IN")
+                    : "—"}
                 </span>
               </p>
+              <p>
+                <span className="text-text-secondary">Rides &amp; Rating:</span>{" "}
+                <span className="font-semibold">
+                  {viewTarget.total_rides} rides • {viewTarget.rating_average.toFixed(1)} ★
+                </span>
+              </p>
+              <p>
+                <span className="text-text-secondary">Total Earnings:</span>{" "}
+                <span className="font-semibold">
+                  {formatINR(viewTarget.total_earnings_paise ?? 0)}
+                </span>
+              </p>
+              <p>
+                <span className="text-text-secondary">Pending Commission:</span>{" "}
+                <span className="font-semibold">
+                  {formatINR(viewTarget.outstanding_dues_paise ?? 0)}
+                </span>
+              </p>
+              <div className="sm:col-span-2 border-t border-surface-border/70 pt-2">
+                <span className="text-text-secondary">Two-Wheeler Vehicle:</span>{" "}
+                {viewTarget.vehicles?.[0] ? (
+                  <span className="font-semibold">
+                    {viewTarget.vehicles[0].year} {viewTarget.vehicles[0].make}{" "}
+                    {viewTarget.vehicles[0].model} ({viewTarget.vehicles[0].color} •{" "}
+                    <span className="capitalize">
+                      {viewTarget.vehicles[0].vehicle_type}
+                    </span>
+                    ) —{" "}
+                    <span className="font-mono">
+                      {viewTarget.vehicles[0].registration_number}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="font-semibold text-status-error">
+                    Not registered yet
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Identity, Licence & Legal Declaration Panel */}
@@ -803,6 +860,11 @@ export default function AdminCaptainsPage() {
                             {doc.file_name || doc.file_url || "Uploaded file"}
                             {formatFileSize(doc.file_size_bytes)
                               ? ` • ${formatFileSize(doc.file_size_bytes)}`
+                              : ""}
+                            {doc.created_at
+                              ? ` • Uploaded ${new Date(
+                                  doc.created_at
+                                ).toLocaleDateString("en-IN")}`
                               : ""}
                           </p>
                         </div>

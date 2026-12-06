@@ -80,6 +80,7 @@ export interface AutocompletePrediction {
   secondary_text?: string;
   latitude?: number | null;
   longitude?: number | null;
+  result_type?: string | null;
 }
 
 export interface SOSHelpline {
@@ -438,6 +439,14 @@ export interface MapsClientConfig {
   environment: string;
 }
 
+export interface RouteStep {
+  instruction: string;
+  street_name?: string | null;
+  distance_meters: number;
+  duration_seconds: number;
+  maneuver_type?: number | null;
+}
+
 export interface RouteCalculationResult {
   distanceMeters: number;
   durationSeconds: number;
@@ -448,6 +457,7 @@ export interface RouteCalculationResult {
     coordinates: number[][];
   };
   route_coordinates: number[][];
+  steps?: RouteStep[];
   provider: string;
   profile?: string;
 }

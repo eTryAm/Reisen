@@ -12,7 +12,6 @@ import {
   RefreshCw,
   ShieldCheck,
   Star,
-  Upload,
   User,
 } from "lucide-react";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
@@ -35,7 +34,6 @@ import {
   useCaptainDocuments,
   useCaptainProfile,
   useUpdateCaptainProfile,
-  useUploadCaptainDocument,
   useUpsertCaptainVehicle,
 } from "@/hooks/useCaptain";
 import { toast } from "@/components/ui/Toast";
@@ -56,7 +54,6 @@ export default function CaptainProfilePage() {
   const citiesQuery = useActiveCities();
   const updateProfile = useUpdateCaptainProfile();
   const upsertVehicle = useUpsertCaptainVehicle();
-  const uploadDoc = useUploadCaptainDocument();
 
   const [fullName, setFullName] = React.useState("");
   const [mobile, setMobile] = React.useState("");
@@ -69,8 +66,6 @@ export default function CaptainProfilePage() {
   const [color, setColor] = React.useState("");
   const [year, setYear] = React.useState("2023");
   const [savingAll, setSavingAll] = React.useState(false);
-
-  const licenseInputRef = React.useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
     const p = profileQuery.data;
@@ -131,14 +126,28 @@ export default function CaptainProfilePage() {
 
   const profile = profileQuery.data!;
   const docs = docsQuery.data ?? profile.documents ?? [];
+  const aadhaarFrontOk = docs.some(
+    (d) => d.document_type === "aadhaar_front" && d.status !== "rejected"
+  );
+  const aadhaarBackOk = docs.some(
+    (d) => d.document_type === "aadhaar_back" && d.status !== "rejected"
+  );
   const drivingLicenseDoc = docs.find(
     (d) => d.document_type === "driving_license_front"
   );
+  const licenceOrExemptionOk = Boolean(
+    (drivingLicenseDoc && drivingLicenseDoc.status !== "rejected") ||
+      (profile.has_driving_license === false &&
+        profile.no_license_sanction &&
+        profile.no_license_statement)
+  );
+  const declarationOk = Boolean(profile.kyc_declaration_accepted);
 
   const step1Done = Boolean(profile.full_name && profile.mobile_number && profile.city_id);
   const step2Done = (profile.vehicles?.length ?? 0) > 0;
   const step3Done = Boolean(
-    drivingLicenseDoc && drivingLicenseDoc.status !== "rejected"
+    profile.kyc_complete ||
+      (aadhaarFrontOk && aadhaarBackOk && licenceOrExemptionOk && declarationOk)
   );
   const allStepsSubmitted = step1Done && step2Done && step3Done;
 
@@ -202,21 +211,6 @@ export default function CaptainProfilePage() {
     }
   };
 
-  const handleLicenseSelected = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      await uploadDoc.mutateAsync({
-        documentType: "driving_license_front",
-        file,
-      });
-    } finally {
-      e.target.value = "";
-    }
-  };
-
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <Card>
@@ -265,7 +259,7 @@ export default function CaptainProfilePage() {
         {[
           { label: "1. Profile & City", done: step1Done },
           { label: "2. Two-Wheeler", done: step2Done },
-          { label: "3. Driving Licence", done: step3Done },
+          { label: "3. KYC & Declaration", done: step3Done },
         ].map((step) => (
           <div
             key={step.label}
@@ -298,9 +292,9 @@ export default function CaptainProfilePage() {
                 Application Submitted — Waiting for Admin Approval
               </p>
               <p className="text-xs text-green-900">
-                Your operating city, bike details, and Driving Licence are on
-                file. You will receive a live alert on the Captain Dashboard as
-                soon as an Admin approves your account.
+                Your operating city, bike details, Aadhaar KYC, licence status,
+                and legal declaration are on file. You will receive a live alert
+                on the Captain Dashboard as soon as an Admin approves your account.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -514,78 +508,65 @@ export default function CaptainProfilePage() {
         </Card>
       </form>
 
-      {/* Step 3: Minimal KYC inline */}
+      {/* Step 3: Aadhaar Card + Licence / No-Licence Sanction + Legal Declaration */}
       <Card id="step-kyc" className="border-brand-200">
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle className="flex items-center gap-2">
                 <FileText className="h-5 w-5 text-brand-500" />
-                Step 3: Driving Licence (Minimal KYC — 1 Document)
+                Step 3: Aadhaar KYC, Licence &amp; Legal Declaration
               </CardTitle>
               <CardDescription>
-                Upload any clear photo or PDF of your two-wheeler Driving Licence
-                right here to finish onboarding.
+                Upload Aadhaar Front &amp; Back, choose Driving Licence or the
+                No-Licence Sanction &amp; Statement option, and accept the
+                indemnity declaration.
               </CardDescription>
             </div>
-            {drivingLicenseDoc ? (
-              <Badge
-                variant={
-                  drivingLicenseDoc.status === "approved"
-                    ? "success"
-                    : drivingLicenseDoc.status === "rejected"
-                    ? "error"
-                    : "info"
-                }
-              >
-                {drivingLicenseDoc.status.replace("_", " ")}
-              </Badge>
-            ) : (
-              <Badge variant="warning">Required</Badge>
-            )}
+            <Badge variant={step3Done ? "success" : "warning"}>
+              {step3Done ? "Complete" : "Action Needed"}
+            </Badge>
           </div>
         </CardHeader>
-        <CardContent className="space-y-3">
-          <input
-            ref={licenseInputRef}
-            type="file"
-            accept="image/*,application/pdf"
-            className="hidden"
-            onChange={handleLicenseSelected}
-          />
-
-          {drivingLicenseDoc?.file_name && (
-            <p className="text-xs text-text-secondary">
-              Uploaded file: <strong>{drivingLicenseDoc.file_name}</strong>
-            </p>
-          )}
-
-          {drivingLicenseDoc?.status === "rejected" &&
-            drivingLicenseDoc.rejection_reason && (
-              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-                <strong>Rejection Reason:</strong>{" "}
-                {drivingLicenseDoc.rejection_reason}
+        <CardContent className="space-y-4">
+          <div className="grid gap-2.5 text-xs sm:grid-cols-2">
+            {[
+              { label: "Aadhaar Card (Front)", ok: aadhaarFrontOk },
+              { label: "Aadhaar Card (Back)", ok: aadhaarBackOk },
+              {
+                label:
+                  profile.has_driving_license === false
+                    ? "No-Licence Sanction & Statement"
+                    : "Driving Licence (Front)",
+                ok: licenceOrExemptionOk,
+              },
+              { label: "Legal Indemnity Declaration", ok: declarationOk },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="flex items-center justify-between rounded-xl border border-surface-border bg-surface-secondary/60 px-3 py-2.5"
+              >
+                <span className="font-medium text-text-primary">
+                  {item.label}
+                </span>
+                <Badge variant={item.ok ? "success" : "warning"}>
+                  {item.ok ? "Saved" : "Pending"}
+                </Badge>
               </div>
-            )}
+            ))}
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <Button
-              type="button"
-              variant={drivingLicenseDoc ? "outline" : "primary"}
-              isLoading={uploadDoc.isPending}
-              onClick={() => licenseInputRef.current?.click()}
-              leftIcon={<Upload className="h-4 w-4" />}
-            >
-              {drivingLicenseDoc
-                ? "Replace Driving Licence"
-                : "Upload Driving Licence"}
-            </Button>
-
-            <Link
-              href="/captain/documents"
-              className="text-xs font-semibold text-brand-600 hover:underline"
-            >
-              Manage optional RC, Insurance &amp; Aadhaar docs →
+            <p className="text-xs text-text-secondary">
+              {docs.length} document{docs.length === 1 ? "" : "s"} currently
+              uploaded and stored securely for Admin review.
+            </p>
+            <Link href="/captain/documents">
+              <Button type="button" variant={step3Done ? "outline" : "primary"}>
+                {step3Done
+                  ? "Review KYC & Declaration →"
+                  : "Upload Aadhaar, DL / Declaration →"}
+              </Button>
             </Link>
           </div>
         </CardContent>

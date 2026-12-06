@@ -494,3 +494,116 @@ async def test_openrouteservice_uses_configured_heigit_base_url(monkeypatch):
     assert captured["url"] == "https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson"
     assert res["distanceMeters"] == 3200
     assert res["provider"] == "openrouteservice"
+    assert res["steps"] == []
+
+
+@pytest.mark.asyncio
+async def test_rich_location_search_zone_enrichment_photon_merge_and_ors_steps(
+    client, test_db: AsyncSession, monkeypatch
+):
+    from app.services import maps_service
+
+    city_id = await _seed_osm_city(test_db)
+    _, p_headers = await _auth_user(client, "passenger", "9500002222")
+
+    # 1. Verify /locations/search matches local active ServiceZone on just 3 letters ("cen" -> "Central BLR")
+    z_res = await client.get(
+        f"/api/v1/locations/search?q=cen&city_id={city_id}&city_name=Bengaluru",
+        headers=p_headers,
+    )
+    assert z_res.status_code == 200, z_res.text
+    z_preds = z_res.json()["predictions"]
+    assert any(
+        p.get("result_type") == "service_zone" and p["main_text"] == "Central BLR"
+        for p in z_preds
+    )
+
+    # 2. Verify GeoapifyGeocodingProvider blends Geoapify + Photon results without duplicate clutter
+    async def fake_geoapify(method, url, **kwargs):
+        return {
+            "results": [
+                {
+                    "place_id": "geo-1",
+                    "address_line1": "Vijay Nagar Square",
+                    "address_line2": "Indore, Madhya Pradesh",
+                    "lat": 22.7533,
+                    "lon": 75.8937,
+                    "result_type": "amenity",
+                }
+            ]
+        }
+
+    async def fake_photon(query, lat=None, lng=None, limit=8):
+        return [
+            {
+                "place_id": "photon-dup",
+                "description": "Vijay Nagar Square, Indore, Madhya Pradesh",
+                "main_text": "Vijay Nagar Square",
+                "secondary_text": "Indore, Madhya Pradesh",
+                "latitude": 22.7533,
+                "longitude": 75.8937,
+                "result_type": "bus_stop",
+                "confidence": None,
+            },
+            {
+                "place_id": "photon-mall",
+                "description": "C21 Mall Vijay Nagar, Indore, Madhya Pradesh",
+                "main_text": "C21 Mall Vijay Nagar",
+                "secondary_text": "AB Road, Indore, Madhya Pradesh",
+                "latitude": 22.7441,
+                "longitude": 75.8943,
+                "result_type": "mall",
+                "confidence": None,
+            },
+        ]
+
+    monkeypatch.setattr(maps_service, "_http_request_json", fake_geoapify)
+    monkeypatch.setattr(maps_service, "_fetch_photon_india", fake_photon)
+    geo = GeoapifyGeocodingProvider("test-key")
+    merged = await geo.search_places("vij", lat=22.72, lng=75.86)
+    assert len(merged) == 2
+    assert merged[0]["main_text"] == "Vijay Nagar Square"
+    assert merged[1]["main_text"] == "C21 Mall Vijay Nagar"
+
+    # 3. Verify ORS provider extracts turn-by-turn steps from segments cleanly
+    async def fake_ors(method, url, **kwargs):
+        return {
+            "features": [
+                {
+                    "properties": {
+                        "summary": {"distance": 2450, "duration": 360},
+                        "segments": [
+                            {
+                                "steps": [
+                                    {
+                                        "instruction": "Turn left onto AB Road",
+                                        "name": "AB Road",
+                                        "distance": 850,
+                                        "duration": 120,
+                                        "type": 0,
+                                    },
+                                    {
+                                        "instruction": "Arrive at Vijay Nagar Square",
+                                        "name": "-",
+                                        "distance": 0,
+                                        "duration": 0,
+                                        "type": 10,
+                                    },
+                                ]
+                            }
+                        ],
+                    },
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[75.86, 22.72], [75.8937, 22.7533]],
+                    },
+                }
+            ]
+        }
+
+    monkeypatch.setattr(maps_service, "_http_request_json", fake_ors)
+    ors = OpenRouteServiceRoutingProvider("test-ors-key")
+    route = await ors.calculate_route(22.72, 75.86, 22.7533, 75.8937)
+    assert len(route["steps"]) == 2
+    assert route["steps"][0]["instruction"] == "Turn left onto AB Road"
+    assert route["steps"][0]["distance_meters"] == 850

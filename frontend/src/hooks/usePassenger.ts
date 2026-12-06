@@ -304,11 +304,23 @@ export function useMapsClientConfig() {
 
 export function usePlacesAutocomplete(
   query: string,
-  bias?: { lat?: number; lng?: number }
+  bias?: {
+    lat?: number;
+    lng?: number;
+    cityId?: string | null;
+    cityName?: string | null;
+  }
 ) {
   const trimmed = query.trim();
   return useQuery({
-    queryKey: ["maps", "autocomplete", trimmed, bias?.lat, bias?.lng],
+    queryKey: [
+      "maps",
+      "autocomplete",
+      trimmed,
+      bias?.lat != null ? Number(bias.lat.toFixed(3)) : null,
+      bias?.lng != null ? Number(bias.lng.toFixed(3)) : null,
+      bias?.cityId ?? null,
+    ],
     queryFn: ({ signal }) =>
       apiClient.get<{
         provider: string;
@@ -320,10 +332,13 @@ export function usePlacesAutocomplete(
           ...(bias?.lat !== undefined && bias?.lng !== undefined
             ? { lat: bias.lat, lon: bias.lng }
             : {}),
+          ...(bias?.cityId ? { city_id: bias.cityId } : {}),
+          ...(bias?.cityName ? { city_name: bias.cityName } : {}),
         },
         { signal }
       ),
     enabled: trimmed.length >= 2,
+    placeholderData: (prev) => prev,
     staleTime: 30 * 1000,
     retry: 0,
   });

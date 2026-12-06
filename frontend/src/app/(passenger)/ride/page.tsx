@@ -131,6 +131,36 @@ const CITY_DEFAULT_PICKUPS: Record<string, LatLngPoint> = {
     lng: 80.9499,
     label: "Hazratganj, Lucknow, Uttar Pradesh",
   },
+  indore: {
+    lat: 22.7533,
+    lng: 75.8937,
+    label: "Vijay Nagar Square, Indore, Madhya Pradesh",
+  },
+  bhopal: {
+    lat: 23.2332,
+    lng: 77.4344,
+    label: "MP Nagar Zone 1, Bhopal, Madhya Pradesh",
+  },
+  chandigarh: {
+    lat: 30.7398,
+    lng: 76.7827,
+    label: "Sector 17 Plaza, Chandigarh",
+  },
+  ahmedabad: {
+    lat: 23.0225,
+    lng: 72.5714,
+    label: "Navrangpura, Ahmedabad, Gujarat",
+  },
+  surat: {
+    lat: 21.1702,
+    lng: 72.8311,
+    label: "Adajan, Surat, Gujarat",
+  },
+  bengaluru: {
+    lat: 12.9784,
+    lng: 77.6408,
+    label: "Indiranagar 100 Ft Road, Bengaluru, Karnataka",
+  },
 };
 
 function getFriendlyCoverageMessage(
@@ -447,17 +477,154 @@ export default function PassengerRidePage() {
     }
   }, [activeRide, fetchCompletedOrCancelledDetails, notifyLiveStageToast]);
 
-  // Debounced autocomplete queries
-  const debouncedPickup = useDebouncedValue(pickupText, 300);
-  const debouncedDest = useDebouncedValue(destText, 300);
+  // Active city zones as instant local suggestions + fallback coordinate bias
+  const zoneQuickSuggestions = React.useMemo<AutocompletePrediction[]>(() => {
+    const activeCityLabel = selectedCity?.name || "Active City";
+    const items: AutocompletePrediction[] = [];
+    for (const z of zonesQuery.data ?? []) {
+      if (!z.is_active || z.zone_type === "restricted") continue;
+      const ring = extractZoneRing(z.coordinates, z.geojson);
+      const cent = getPolygonCentroid(ring);
+      if (!cent) continue;
+      items.push({
+        place_id: `zone-${z.id}`,
+        description: `${z.name}, ${activeCityLabel}`,
+        main_text: z.name,
+        secondary_text: `Service Area • ${activeCityLabel}`,
+        latitude: cent[0],
+        longitude: cent[1],
+        result_type: "service_zone",
+      });
+    }
+    return items;
+  }, [zonesQuery.data, selectedCity?.name]);
+
+  const searchBias = React.useMemo(() => {
+    const cityId = selectedCity?.id ?? null;
+    const cityName = selectedCity?.name ?? null;
+    if (pickupPoint) {
+      return { lat: pickupPoint.lat, lng: pickupPoint.lng, cityId, cityName };
+    }
+    const firstZone = zoneQuickSuggestions[0];
+    if (firstZone?.latitude != null && firstZone?.longitude != null) {
+      return {
+        lat: firstZone.latitude,
+        lng: firstZone.longitude,
+        cityId,
+        cityName,
+      };
+    }
+    if (selectedCity) {
+      const center = getCityCenter(selectedCity.slug || selectedCity.name);
+      return { lat: center.lat, lng: center.lng, cityId, cityName };
+    }
+    return undefined;
+  }, [pickupPoint, zoneQuickSuggestions, selectedCity]);
+
+  // Responsive debounced autocomplete queries (triggers fast on 2+ characters)
+  const debouncedPickup = useDebouncedValue(pickupText, 180);
+  const debouncedDest = useDebouncedValue(destText, 180);
 
   const pickupAutocomplete = usePlacesAutocomplete(
     pickupFocused ? debouncedPickup : "",
-    pickupPoint ? { lat: pickupPoint.lat, lng: pickupPoint.lng } : undefined
+    searchBias
   );
   const destAutocomplete = usePlacesAutocomplete(
     destFocused ? debouncedDest : "",
-    pickupPoint ? { lat: pickupPoint.lat, lng: pickupPoint.lng } : undefined
+    searchBias
+  );
+
+  const savedLocationsList = React.useMemo(
+    () => savedLocationsQuery.data ?? [],
+    [savedLocationsQuery.data]
+  );
+  const recentSearchesList = React.useMemo(
+    () => recentSearchesQuery.data ?? [],
+    [recentSearchesQuery.data]
+  );
+
+  const buildCombinedSuggestions = React.useCallback(
+    (
+      rawText: string,
+      apiPredictions?: AutocompletePrediction[]
+    ): AutocompletePrediction[] => {
+      const q = rawText.trim().toLowerCase();
+      const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      const matchesQuery = (...fields: (string | null | undefined)[]) => {
+        if (tokens.length === 0) return true;
+        const combined = fields.filter(Boolean).join(" ").toLowerCase();
+        return tokens.every((tok) => combined.includes(tok));
+      };
+
+      const local: AutocompletePrediction[] = [];
+      for (const s of savedLocationsList) {
+        if (matchesQuery(s.label, s.address)) {
+          local.push({
+            place_id: `saved-${s.id}`,
+            description: s.address,
+            main_text: `${s.label} (${s.location_type === "home" ? "Home" : s.location_type === "work" ? "Work" : "Saved"})`,
+            secondary_text: s.address,
+            latitude: s.latitude,
+            longitude: s.longitude,
+            result_type: "saved",
+          });
+        }
+      }
+      for (const r of recentSearchesList) {
+        if (matchesQuery(r.query_text, r.formatted_address)) {
+          local.push({
+            place_id: `recent-${r.id}`,
+            description: r.formatted_address,
+            main_text: r.query_text,
+            secondary_text: r.formatted_address,
+            latitude: r.latitude,
+            longitude: r.longitude,
+            result_type: "recent",
+          });
+        }
+      }
+      for (const z of zoneQuickSuggestions) {
+        if (matchesQuery(z.main_text, z.description)) {
+          local.push(z);
+        }
+      }
+
+      const merged: AutocompletePrediction[] = [];
+      const seenKeys = new Set<string>();
+      const pushUnique = (item: AutocompletePrediction) => {
+        const key = (item.main_text || item.description).trim().toLowerCase();
+        if (!key || seenKeys.has(key)) return;
+        seenKeys.add(key);
+        merged.push(item);
+      };
+
+      if (q.length < 2) {
+        local.slice(0, 8).forEach(pushUnique);
+        return merged;
+      }
+
+      // Matching saved/recent items first, then rich OSM/Geoapify predictions, then matching city zones
+      local
+        .filter((i) => i.result_type === "saved" || i.result_type === "recent")
+        .slice(0, 3)
+        .forEach(pushUnique);
+      (apiPredictions ?? []).forEach(pushUnique);
+      local
+        .filter((i) => i.result_type === "service_zone")
+        .slice(0, 3)
+        .forEach(pushUnique);
+      return merged.slice(0, 12);
+    },
+    [savedLocationsList, recentSearchesList, zoneQuickSuggestions]
+  );
+
+  const pickupSuggestions = React.useMemo(
+    () => buildCombinedSuggestions(pickupText, pickupAutocomplete.data?.predictions),
+    [buildCombinedSuggestions, pickupText, pickupAutocomplete.data?.predictions]
+  );
+  const destSuggestions = React.useMemo(
+    () => buildCombinedSuggestions(destText, destAutocomplete.data?.predictions),
+    [buildCombinedSuggestions, destText, destAutocomplete.data?.predictions]
   );
 
   // Default city & pickup initialization once active cities (or zones) load
@@ -1195,10 +1362,10 @@ export default function PassengerRidePage() {
                         </div>
 
                         <Input
-                          placeholder="Search pickup landmark or area..."
+                          placeholder="Search pickup landmark, area, or sector..."
                           value={pickupText}
                           onFocus={() => setPickupFocused(true)}
-                          onBlur={() => setTimeout(() => setPickupFocused(false), 200)}
+                          onBlur={() => setTimeout(() => setPickupFocused(false), 180)}
                           onChange={(e) => setPickupText(e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key !== "Enter") return;
@@ -1206,7 +1373,7 @@ export default function PassengerRidePage() {
                             setPickupFocused(false);
                             void resolveTypedAddress(
                               pickupText,
-                              pickupAutocomplete.data?.predictions,
+                              pickupSuggestions,
                               handleSelectPickupPrediction,
                               (pt) => {
                                 setPickupPoint(pt);
@@ -1229,6 +1396,7 @@ export default function PassengerRidePage() {
                                   setPickupPoint(null);
                                   setEstimate(null);
                                   setRouteError(null);
+                                  setPickupFocused(true);
                                 }}
                                 className="rounded p-0.5 text-text-muted hover:text-text-primary"
                               >
@@ -1239,41 +1407,112 @@ export default function PassengerRidePage() {
                           className="bg-white"
                         />
 
-                        {pickupFocused && debouncedPickup.trim().length >= 2 && (
-                          <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-surface-border bg-white shadow-hover">
-                            {pickupAutocomplete.isFetching ? (
-                              <div className="flex items-center gap-2 px-3.5 py-3 text-xs text-text-muted">
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                Searching places...
-                              </div>
-                            ) : (pickupAutocomplete.data?.predictions?.length ?? 0) > 0 ? (
-                              pickupAutocomplete.data!.predictions.map((pred) => (
+                        {pickupFocused && (
+                          <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-xl border border-surface-border bg-white shadow-hover">
+                            {pickupText.trim().length < 2 && (
+                              <button
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  setPickupFocused(false);
+                                  handleDetectCurrentLocation();
+                                }}
+                                className="flex w-full items-center gap-2.5 border-b border-surface-border/70 bg-brand-50/40 px-3.5 py-2.5 text-left text-xs font-semibold text-brand-700 hover:bg-brand-50"
+                              >
+                                <Crosshair className="h-4 w-4 shrink-0" />
+                                Use Current GPS Location
+                              </button>
+                            )}
+
+                            {pickupAutocomplete.isFetching &&
+                              debouncedPickup.trim().length >= 2 && (
+                                <div className="flex items-center gap-2 border-b border-surface-border/60 bg-surface-secondary/50 px-3.5 py-2 text-xs text-text-muted">
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-500" />
+                                  Finding more matching places...
+                                </div>
+                              )}
+
+                            {pickupSuggestions.length > 0 ? (
+                              pickupSuggestions.map((pred) => (
                                 <button
                                   key={pred.place_id}
                                   type="button"
-                                  onMouseDown={() =>
-                                    handleSelectPickupPrediction(pred)
-                                  }
-                                  className="flex w-full items-start gap-2.5 border-b border-surface-border/60 px-3.5 py-2.5 text-left last:border-0 hover:bg-surface-secondary"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    handleSelectPickupPrediction(pred);
+                                  }}
+                                  className="flex w-full items-start justify-between gap-2 border-b border-surface-border/60 px-3.5 py-2.5 text-left last:border-0 hover:bg-surface-secondary"
                                 >
-                                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-status-success" />
-                                  <div className="min-w-0">
-                                    <p className="truncate text-sm font-medium text-text-primary">
-                                      {pred.main_text || pred.description}
-                                    </p>
-                                    {pred.secondary_text && (
-                                      <p className="truncate text-xs text-text-muted">
-                                        {pred.secondary_text}
-                                      </p>
+                                  <div className="flex min-w-0 items-start gap-2.5">
+                                    {pred.result_type === "recent" ? (
+                                      <Clock className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" />
+                                    ) : pred.result_type === "saved" ? (
+                                      <Home className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
+                                    ) : (
+                                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-status-success" />
                                     )}
+                                    <div className="min-w-0">
+                                      <p className="truncate text-sm font-medium text-text-primary">
+                                        {pred.main_text || pred.description}
+                                      </p>
+                                      {pred.secondary_text && (
+                                        <p className="truncate text-xs text-text-muted">
+                                          {pred.secondary_text}
+                                        </p>
+                                      )}
+                                    </div>
                                   </div>
+                                  {pred.result_type === "service_zone" && (
+                                    <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                      Area
+                                    </span>
+                                  )}
                                 </button>
                               ))
-                            ) : (
+                            ) : !pickupAutocomplete.isFetching ? (
                               <p className="px-3.5 py-2.5 text-xs text-text-muted">
-                                No matches — press Enter or drag the green pin on the map.
+                                Type at least 2 letters of any street, colony, metro, or landmark.
                               </p>
-                            )}
+                            ) : null}
+
+                            <div className="flex items-center justify-between gap-2 border-t border-surface-border bg-surface-secondary/60 px-3.5 py-2">
+                              {pickupText.trim().length >= 2 ? (
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    setPickupFocused(false);
+                                    void resolveTypedAddress(
+                                      pickupText,
+                                      pickupSuggestions,
+                                      handleSelectPickupPrediction,
+                                      (pt) => {
+                                        setPickupPoint(pt);
+                                        setPickupText(pt.label || "");
+                                      }
+                                    );
+                                  }}
+                                  className="text-xs font-semibold text-brand-600 hover:underline truncate"
+                                >
+                                  Search &ldquo;{pickupText.trim()}&rdquo;
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-text-muted">
+                                  Or set directly on map
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  setPickupFocused(false);
+                                  setSelectMode("pickup");
+                                }}
+                                className="shrink-0 text-xs font-semibold text-text-primary hover:text-brand-600"
+                              >
+                                Pin on Map
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1306,10 +1545,10 @@ export default function PassengerRidePage() {
                         </div>
 
                         <Input
-                          placeholder="Search destination, metro, landmark..."
+                          placeholder="Search destination, metro, mall, road..."
                           value={destText}
                           onFocus={() => setDestFocused(true)}
-                          onBlur={() => setTimeout(() => setDestFocused(false), 200)}
+                          onBlur={() => setTimeout(() => setDestFocused(false), 180)}
                           onChange={(e) => setDestText(e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key !== "Enter") return;
@@ -1317,7 +1556,7 @@ export default function PassengerRidePage() {
                             setDestFocused(false);
                             void resolveTypedAddress(
                               destText,
-                              destAutocomplete.data?.predictions,
+                              destSuggestions,
                               handleSelectDestPrediction,
                               (pt) => {
                                 setDestPoint(pt);
@@ -1338,6 +1577,7 @@ export default function PassengerRidePage() {
                                   setDestPoint(null);
                                   setEstimate(null);
                                   setRouteError(null);
+                                  setDestFocused(true);
                                 }}
                                 className="rounded p-0.5 text-text-muted hover:text-text-primary"
                               >
@@ -1348,41 +1588,97 @@ export default function PassengerRidePage() {
                           className="h-11 bg-white text-sm font-medium shadow-sm"
                         />
 
-                        {destFocused && debouncedDest.trim().length >= 2 && (
-                          <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-surface-border bg-white shadow-hover">
-                            {destAutocomplete.isFetching ? (
-                              <div className="flex items-center gap-2 px-3.5 py-3 text-xs text-text-muted">
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                Searching places...
-                              </div>
-                            ) : (destAutocomplete.data?.predictions?.length ?? 0) > 0 ? (
-                              destAutocomplete.data!.predictions.map((pred) => (
+                        {destFocused && (
+                          <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-xl border border-surface-border bg-white shadow-hover">
+                            {destAutocomplete.isFetching &&
+                              debouncedDest.trim().length >= 2 && (
+                                <div className="flex items-center gap-2 border-b border-surface-border/60 bg-surface-secondary/50 px-3.5 py-2 text-xs text-text-muted">
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-500" />
+                                  Finding matching destinations...
+                                </div>
+                              )}
+
+                            {destSuggestions.length > 0 ? (
+                              destSuggestions.map((pred) => (
                                 <button
                                   key={pred.place_id}
                                   type="button"
-                                  onMouseDown={() =>
-                                    handleSelectDestPrediction(pred)
-                                  }
-                                  className="flex w-full items-start gap-2.5 border-b border-surface-border/60 px-3.5 py-2.5 text-left last:border-0 hover:bg-surface-secondary"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    handleSelectDestPrediction(pred);
+                                  }}
+                                  className="flex w-full items-start justify-between gap-2 border-b border-surface-border/60 px-3.5 py-2.5 text-left last:border-0 hover:bg-surface-secondary"
                                 >
-                                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
-                                  <div className="min-w-0">
-                                    <p className="truncate text-sm font-medium text-text-primary">
-                                      {pred.main_text || pred.description}
-                                    </p>
-                                    {pred.secondary_text && (
-                                      <p className="truncate text-xs text-text-muted">
-                                        {pred.secondary_text}
-                                      </p>
+                                  <div className="flex min-w-0 items-start gap-2.5">
+                                    {pred.result_type === "recent" ? (
+                                      <Clock className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" />
+                                    ) : pred.result_type === "saved" ? (
+                                      <Home className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
+                                    ) : (
+                                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
                                     )}
+                                    <div className="min-w-0">
+                                      <p className="truncate text-sm font-medium text-text-primary">
+                                        {pred.main_text || pred.description}
+                                      </p>
+                                      {pred.secondary_text && (
+                                        <p className="truncate text-xs text-text-muted">
+                                          {pred.secondary_text}
+                                        </p>
+                                      )}
+                                    </div>
                                   </div>
+                                  {pred.result_type === "service_zone" && (
+                                    <span className="shrink-0 rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-semibold text-brand-700">
+                                      Area
+                                    </span>
+                                  )}
                                 </button>
                               ))
-                            ) : (
+                            ) : !destAutocomplete.isFetching ? (
                               <p className="px-3.5 py-2.5 text-xs text-text-muted">
-                                No matches — press Enter or tap directly on the map.
+                                Type 2+ letters of any landmark, area, metro, or station.
                               </p>
-                            )}
+                            ) : null}
+
+                            <div className="flex items-center justify-between gap-2 border-t border-surface-border bg-surface-secondary/60 px-3.5 py-2">
+                              {destText.trim().length >= 2 ? (
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    setDestFocused(false);
+                                    void resolveTypedAddress(
+                                      destText,
+                                      destSuggestions,
+                                      handleSelectDestPrediction,
+                                      (pt) => {
+                                        setDestPoint(pt);
+                                        setDestText(pt.label || "");
+                                      }
+                                    );
+                                  }}
+                                  className="text-xs font-semibold text-brand-600 hover:underline truncate"
+                                >
+                                  Search &ldquo;{destText.trim()}&rdquo;
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-text-muted">
+                                  Or tap directly on the map
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  setDestFocused(false);
+                                  setSelectMode("dropoff");
+                                }}
+                                className="shrink-0 text-xs font-semibold text-text-primary hover:text-brand-600"
+                              >
+                                Pick on Map
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>

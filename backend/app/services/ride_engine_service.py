@@ -176,7 +176,7 @@ async def build_captain_detail(
         await db.execute(
             select(Vehicle)
             .where(Vehicle.captain_id == captain.id)
-            .order_by(Vehicle.created_at.desc())
+            .order_by(Vehicle.is_active.desc(), Vehicle.created_at.desc())
         )
     ).scalars().all()
 
