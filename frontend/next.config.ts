@@ -1,5 +1,18 @@
 import type { NextConfig } from "next";
 
+const PRIVATE_NOINDEX_PATHS = [
+  "/admin",
+  "/admin/:path*",
+  "/captain",
+  "/captain/:path*",
+  "/ride",
+  "/ride/:path*",
+  "/profile",
+  "/profile/:path*",
+  "/analytics",
+  "/auth/:path*",
+];
+
 const nextConfig: NextConfig = {
   output: "standalone",
   async headers() {
@@ -13,6 +26,10 @@ const nextConfig: NextConfig = {
           { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
         ],
       },
+      ...PRIVATE_NOINDEX_PATHS.map((source) => ({
+        source,
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      })),
       {
         source: "/sw.js",
         headers: [

@@ -4,11 +4,61 @@ import { ReactQueryProvider } from "@/lib/query-provider";
 import { Toaster } from "@/components/ui/Toast";
 import { GoatCounterTracker } from "@/components/analytics/GoatCounterTracker";
 import { PwaProvider } from "@/components/shared/PwaManager";
+import {
+  DEFAULT_HOMEPAGE_DESCRIPTION,
+  DEFAULT_HOMEPAGE_TITLE,
+  OG_IMAGE_PATH,
+  getProductionSiteUrl,
+} from "@/lib/seo";
+
+const googleVerificationToken = (
+  process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || ""
+).trim();
 
 export const metadata: Metadata = {
-  title: "Reisen – Fast. Reliable. Bike Rides.",
-  description:
-    "India's bike-only ride-hailing platform. Beat city traffic with fast, safe, and transparent two-wheeler rides.",
+  metadataBase: new URL(getProductionSiteUrl()),
+  applicationName: "REISEN",
+  title: {
+    default: DEFAULT_HOMEPAGE_TITLE,
+    template: "%s | REISEN",
+  },
+  description: DEFAULT_HOMEPAGE_DESCRIPTION,
+  keywords: [
+    "REISEN",
+    "REISEN bike rides",
+    "bike ride booking",
+    "bike taxi booking",
+    "affordable bike rides",
+    "local bike transportation",
+  ],
+  formatDetection: {
+    telephone: false,
+  },
+  openGraph: {
+    type: "website",
+    locale: "en_IN",
+    siteName: "REISEN",
+    title: DEFAULT_HOMEPAGE_TITLE,
+    description: DEFAULT_HOMEPAGE_DESCRIPTION,
+    url: "/",
+    images: [
+      {
+        url: OG_IMAGE_PATH,
+        width: 512,
+        height: 512,
+        alt: "REISEN — Bike Ride-Booking Platform",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary",
+    title: DEFAULT_HOMEPAGE_TITLE,
+    description: DEFAULT_HOMEPAGE_DESCRIPTION,
+    images: [OG_IMAGE_PATH],
+  },
+  ...(googleVerificationToken
+    ? { verification: { google: googleVerificationToken } }
+    : {}),
   manifest: "/manifest.json",
   icons: {
     icon: [
@@ -26,6 +76,8 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
   themeColor: "#f97316",
 };
 
