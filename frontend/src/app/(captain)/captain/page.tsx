@@ -377,11 +377,17 @@ export default function CaptainDashboardPage() {
       const lat = Number(pos.coords.latitude.toFixed(6));
       const lng = Number(pos.coords.longitude.toFixed(6));
       const acc = pos.coords.accuracy;
+      const now = Date.now();
+      const prev = lastEmittedRef.current;
+
+      // Ignore coarse cell/IP jumps (>250m) if we recently recorded a tighter reading (<15s ago)
+      if (!force && acc > 250 && prev && now - prev.ts < 15000) {
+        return;
+      }
+
       setCaptainGps({ lat, lng, accuracy: acc });
       setGpsState(acc > 150 ? "low_accuracy" : "active");
 
-      const now = Date.now();
-      const prev = lastEmittedRef.current;
       const movedM = prev
         ? haversineMeters(prev.lat, prev.lng, lat, lng)
         : Infinity;
@@ -433,13 +439,13 @@ export default function CaptainDashboardPage() {
     navigator.geolocation.getCurrentPosition(
       (pos) => emitPosition(pos, true),
       handleGpsError,
-      { enableHighAccuracy: true, timeout: 8000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
     );
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => emitPosition(pos, false),
       handleGpsError,
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 }
     );
 
     return () => {

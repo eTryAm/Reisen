@@ -10,7 +10,6 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  Crosshair,
   Home,
   KeyRound,
   Loader2,
@@ -18,13 +17,11 @@ import {
   Navigation,
   Phone,
   Radio,
-  Search,
   Share2,
   ShieldAlert,
   Star,
   Tag,
   User,
-  X,
   XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -69,6 +66,15 @@ import { extractApiErrorMessage } from "@/hooks/useGeography";
 import { useReisenSocket } from "@/hooks/useReisenSocket";
 import { apiClient } from "@/lib/api-client";
 import {
+  formatAccuracyLabel,
+  getAccurateCurrentPosition,
+  haversineMeters,
+} from "@/lib/geolocation";
+import {
+  LocationSearchInput,
+  sortAndFilterNearbyPredictions,
+} from "@/components/ride/LocationSearchInput";
+import {
   ActiveRideRequest,
   AutocompletePrediction,
   RideEstimate,
@@ -76,28 +82,13 @@ import {
 import { cn, formatDistance, formatDuration, formatINR } from "@/lib/utils";
 import { toast } from "@/components/ui/Toast";
 
-function useDebouncedValue<T>(value: T, delayMs = 300): T {
+function useDebouncedValue<T>(value: T, delayMs = 220): T {
   const [debounced, setDebounced] = React.useState(value);
   React.useEffect(() => {
     const t = setTimeout(() => setDebounced(value), delayMs);
     return () => clearTimeout(t);
   }, [value, delayMs]);
   return debounced;
-}
-
-function haversineMeters(
-  lat1: number,
-  lng1: number,
-  lat2: number,
-  lng2: number
-): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 const CITY_DEFAULT_PICKUPS: Record<string, LatLngPoint> = {
@@ -212,6 +203,7 @@ export default function PassengerRidePage() {
     [citiesQuery.data]
   );
   const [selectedCitySlug, setSelectedCitySlug] = React.useState("");
+  const [selectedZoneId, setSelectedZoneId] = React.useState<string>("");
   const selectedCity = activeCities.find(
     (c) =>
       c.slug === selectedCitySlug ||
@@ -407,31 +399,35 @@ export default function PassengerRidePage() {
     };
   }, [wsConnected, subscribedRideId, sendJson]);
 
-  // Show user's blue current-location dot automatically if permission is already granted
+  // Auto-init accurate GPS location & reverse-geocode if location permission is already granted
   React.useEffect(() => {
     if (typeof window === "undefined" || !navigator.geolocation) return;
     if (!navigator.permissions?.query) return;
+    let cancelled = false;
     navigator.permissions
       .query({ name: "geolocation" })
-      .then((perm) => {
-        if (perm.state !== "granted") return;
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            const lat = Number(pos.coords.latitude.toFixed(6));
-            const lng = Number(pos.coords.longitude.toFixed(6));
-            setUserGpsLocation({ lat, lng, accuracy: pos.coords.accuracy });
-            if (!hasAutoInitPickupRef.current) {
-              hasAutoInitPickupRef.current = true;
-              const fallbackLabel = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-              setPickupPoint({ lat, lng, label: fallbackLabel });
-              setPickupText(fallbackLabel);
-            }
-          },
-          () => {},
-          { enableHighAccuracy: false, maximumAge: 60000, timeout: 6000 }
-        );
+      .then(async (perm) => {
+        if (cancelled || perm.state !== "granted") return;
+        try {
+          const reading = await getAccurateCurrentPosition({
+            desiredAccuracyMeters: 35,
+            maxWaitMs: 5000,
+          });
+          if (cancelled) return;
+          setUserGpsLocation(reading);
+          if (!hasAutoInitPickupRef.current) {
+            hasAutoInitPickupRef.current = true;
+            await updatePickupFromCoords(reading.lat, reading.lng);
+          }
+        } catch {
+          // Ignore silent GPS fallback failure on auto-init
+        }
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Live elapsed timer while searching for a captain
@@ -477,7 +473,7 @@ export default function PassengerRidePage() {
     }
   }, [activeRide, fetchCompletedOrCancelledDetails, notifyLiveStageToast]);
 
-  // Active city zones as instant local suggestions + fallback coordinate bias
+  // Active city zones as instant local suggestions + area filter chips
   const zoneQuickSuggestions = React.useMemo<AutocompletePrediction[]>(() => {
     const activeCityLabel = selectedCity?.name || "Active City";
     const items: AutocompletePrediction[] = [];
@@ -499,11 +495,35 @@ export default function PassengerRidePage() {
     return items;
   }, [zonesQuery.data, selectedCity?.name]);
 
+  const selectedAreaZone = React.useMemo(() => {
+    if (!selectedZoneId) return null;
+    return zoneQuickSuggestions.find((z) => z.place_id === `zone-${selectedZoneId}`) || null;
+  }, [selectedZoneId, zoneQuickSuggestions]);
+
   const searchBias = React.useMemo(() => {
     const cityId = selectedCity?.id ?? null;
     const cityName = selectedCity?.name ?? null;
+    const zoneId = selectedZoneId || null;
+
+    if (selectedAreaZone?.latitude != null && selectedAreaZone?.longitude != null) {
+      return {
+        lat: selectedAreaZone.latitude,
+        lng: selectedAreaZone.longitude,
+        cityId,
+        cityName,
+        zoneId,
+        radiusKm: 40,
+      };
+    }
     if (pickupPoint) {
-      return { lat: pickupPoint.lat, lng: pickupPoint.lng, cityId, cityName };
+      return {
+        lat: pickupPoint.lat,
+        lng: pickupPoint.lng,
+        cityId,
+        cityName,
+        zoneId,
+        radiusKm: 45,
+      };
     }
     const firstZone = zoneQuickSuggestions[0];
     if (firstZone?.latitude != null && firstZone?.longitude != null) {
@@ -512,18 +532,37 @@ export default function PassengerRidePage() {
         lng: firstZone.longitude,
         cityId,
         cityName,
+        zoneId,
+        radiusKm: 45,
       };
     }
     if (selectedCity) {
       const center = getCityCenter(selectedCity.slug || selectedCity.name);
-      return { lat: center.lat, lng: center.lng, cityId, cityName };
+      return {
+        lat: center.lat,
+        lng: center.lng,
+        cityId,
+        cityName,
+        zoneId,
+        radiusKm: 45,
+      };
     }
     return undefined;
-  }, [pickupPoint, zoneQuickSuggestions, selectedCity]);
+  }, [selectedAreaZone, pickupPoint, zoneQuickSuggestions, selectedCity, selectedZoneId]);
+
+  const biasOrigin = React.useMemo(
+    () =>
+      searchBias?.lat != null && searchBias?.lng != null
+        ? { lat: searchBias.lat, lng: searchBias.lng }
+        : userGpsLocation
+          ? { lat: userGpsLocation.lat, lng: userGpsLocation.lng }
+          : null,
+    [searchBias, userGpsLocation]
+  );
 
   // Responsive debounced autocomplete queries (triggers fast on 2+ characters)
-  const debouncedPickup = useDebouncedValue(pickupText, 180);
-  const debouncedDest = useDebouncedValue(destText, 180);
+  const debouncedPickup = useDebouncedValue(pickupText, 160);
+  const debouncedDest = useDebouncedValue(destText, 160);
 
   const pickupAutocomplete = usePlacesAutocomplete(
     pickupFocused ? debouncedPickup : "",
@@ -599,11 +638,10 @@ export default function PassengerRidePage() {
       };
 
       if (q.length < 2) {
-        local.slice(0, 8).forEach(pushUnique);
-        return merged;
+        local.forEach(pushUnique);
+        return sortAndFilterNearbyPredictions(merged, q, biasOrigin, 80).slice(0, 10);
       }
 
-      // Matching saved/recent items first, then rich OSM/Geoapify predictions, then matching city zones
       local
         .filter((i) => i.result_type === "saved" || i.result_type === "recent")
         .slice(0, 3)
@@ -611,11 +649,12 @@ export default function PassengerRidePage() {
       (apiPredictions ?? []).forEach(pushUnique);
       local
         .filter((i) => i.result_type === "service_zone")
-        .slice(0, 3)
+        .slice(0, 4)
         .forEach(pushUnique);
-      return merged.slice(0, 12);
+
+      return sortAndFilterNearbyPredictions(merged, q, biasOrigin, 80).slice(0, 12);
     },
-    [savedLocationsList, recentSearchesList, zoneQuickSuggestions]
+    [savedLocationsList, recentSearchesList, zoneQuickSuggestions, biasOrigin]
   );
 
   const pickupSuggestions = React.useMemo(
@@ -762,8 +801,13 @@ export default function PassengerRidePage() {
     }
     const query = text.trim();
     if (query.length < 2) return;
+    const areaContext = selectedAreaZone?.main_text || selectedCity?.name || "";
+    const scopedQuery =
+      areaContext && !query.toLowerCase().includes(areaContext.toLowerCase())
+        ? `${query}, ${areaContext}`
+        : query;
     try {
-      const geo = await geocodeAddress.mutateAsync(query);
+      const geo = await geocodeAddress.mutateAsync(scopedQuery);
       const addr = geo.formatted_address || query;
       onFallbackResolved({ lat: geo.latitude, lng: geo.longitude, label: addr });
     } catch {
@@ -828,44 +872,57 @@ export default function PassengerRidePage() {
     }
   };
 
-  const handleDetectCurrentLocation = () => {
-    if (typeof window === "undefined" || !navigator.geolocation) {
-      toast.error(
-        "Geolocation unavailable",
-        "Your browser does not support GPS location."
+  const handleDetectCurrentLocation = async () => {
+    setDetectingGps(true);
+    try {
+      const reading = await getAccurateCurrentPosition({
+        desiredAccuracyMeters: 35,
+        maxWaitMs: 6000,
+      });
+      setUserGpsLocation(reading);
+      await updatePickupFromCoords(reading.lat, reading.lng);
+      const accHint = formatAccuracyLabel(reading.accuracy);
+      toast.success(
+        "Pickup locked to your current GPS location",
+        accHint || undefined
       );
+    } catch (err) {
+      toast.error(
+        "Unable to fetch exact GPS location",
+        err instanceof Error
+          ? err.message
+          : "Please search your pickup location or drag the map marker."
+      );
+    } finally {
+      setDetectingGps(false);
+    }
+  };
+
+  const handleSelectAreaZone = (zonePred: AutocompletePrediction | null) => {
+    if (!zonePred) {
+      setSelectedZoneId("");
       return;
     }
-    setDetectingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        setDetectingGps(false);
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        setUserGpsLocation({ lat, lng, accuracy: pos.coords.accuracy });
-        await updatePickupFromCoords(lat, lng);
-        toast.success("Pickup updated to your GPS location");
-      },
-      (err) => {
-        setDetectingGps(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          toast.error(
-            "Location permission denied",
-            "Allow location access or tap 'Adjust on Map' to place your pickup pin."
-          );
-        } else {
-          toast.error(
-            "Unable to fetch GPS location",
-            "Please search your pickup location or drag the map marker."
-          );
-        }
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+    const zoneUuid = zonePred.place_id.replace(/^zone-/, "");
+    setSelectedZoneId(zoneUuid);
+    hasAutoInitPickupRef.current = true;
+    if (zonePred.latitude != null && zonePred.longitude != null) {
+      setPickupPoint({
+        lat: zonePred.latitude,
+        lng: zonePred.longitude,
+        label: zonePred.description,
+      });
+      setPickupText(zonePred.description);
+    }
+    setDestPoint(null);
+    setDestText("");
+    setEstimate(null);
+    setRouteError(null);
   };
 
   const handleQuickCityJump = (slug: string) => {
     setSelectedCitySlug(slug);
+    setSelectedZoneId("");
     hasAutoInitPickupRef.current = true;
     const targetCity = activeCities.find(
       (c) => c.slug === slug || c.name.toLowerCase() === slug.toLowerCase()
@@ -1305,6 +1362,48 @@ export default function PassengerRidePage() {
                     </div>
                   )}
 
+                  {/* Active Area / Locality Selector inside Selected City */}
+                  {zoneQuickSuggestions.length > 1 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+                        Area in {selectedCity?.name || "City"} (Scopes nearby search)
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectAreaZone(null)}
+                          className={cn(
+                            "rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                            !selectedZoneId
+                              ? "border-slate-900 bg-slate-900 text-white"
+                              : "border-surface-border bg-white text-text-secondary hover:border-brand-300"
+                          )}
+                        >
+                          All {selectedCity?.name || "Areas"}
+                        </button>
+                        {zoneQuickSuggestions.slice(0, 6).map((z) => {
+                          const zId = z.place_id.replace(/^zone-/, "");
+                          const active = selectedZoneId === zId;
+                          return (
+                            <button
+                              key={z.place_id}
+                              type="button"
+                              onClick={() => handleSelectAreaZone(z)}
+                              className={cn(
+                                "rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                                active
+                                  ? "border-brand-500 bg-brand-500 text-white"
+                                  : "border-surface-border bg-white text-text-secondary hover:border-brand-300"
+                              )}
+                            >
+                              {z.main_text}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Rapido-style Connected Pickup -> Drop Card */}
                   <div className="relative rounded-2xl border border-surface-border bg-surface-secondary/50 p-3 pr-11">
                     {/* Swap Button */}
@@ -1321,367 +1420,88 @@ export default function PassengerRidePage() {
                     )}
 
                     <div className="space-y-3">
-                      {/* Pickup Input + Autocomplete */}
-                      <div className="relative space-y-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-status-success">
-                            <span className="h-2 w-2 rounded-full bg-status-success" />
-                            Pickup
-                          </label>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={handleDetectCurrentLocation}
-                              disabled={detectingGps}
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 hover:underline disabled:opacity-50"
-                            >
-                              {detectingGps ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Crosshair className="h-3 w-3" />
-                              )}
-                              {detectingGps ? "Locating..." : "Use GPS"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSelectMode(
-                                  selectMode === "pickup" ? null : "pickup"
-                                )
-                              }
-                              className={cn(
-                                "rounded px-1.5 py-0.5 text-[11px] font-semibold",
-                                selectMode === "pickup"
-                                  ? "bg-brand-500 text-white"
-                                  : "bg-white text-text-secondary hover:text-text-primary"
-                              )}
-                            >
-                              {selectMode === "pickup" ? "Tap Map..." : "Pin"}
-                            </button>
-                          </div>
-                        </div>
-
-                        <Input
-                          placeholder="Search pickup landmark, area, or sector..."
-                          value={pickupText}
-                          onFocus={() => setPickupFocused(true)}
-                          onBlur={() => setTimeout(() => setPickupFocused(false), 180)}
-                          onChange={(e) => setPickupText(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key !== "Enter") return;
-                            e.preventDefault();
-                            setPickupFocused(false);
-                            void resolveTypedAddress(
-                              pickupText,
-                              pickupSuggestions,
-                              handleSelectPickupPrediction,
-                              (pt) => {
-                                setPickupPoint(pt);
-                                setPickupText(pt.label || "");
-                              }
-                            );
-                          }}
-                          leftIcon={
-                            <Navigation className="h-4 w-4 text-status-success" />
-                          }
-                          rightIcon={
-                            pickupAutocomplete.isFetching ? (
-                              <Loader2 className="h-4 w-4 animate-spin text-text-muted" />
-                            ) : pickupText ? (
-                              <button
-                                type="button"
-                                aria-label="Clear pickup"
-                                onClick={() => {
-                                  setPickupText("");
-                                  setPickupPoint(null);
-                                  setEstimate(null);
-                                  setRouteError(null);
-                                  setPickupFocused(true);
-                                }}
-                                className="rounded p-0.5 text-text-muted hover:text-text-primary"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            ) : undefined
-                          }
-                          className="bg-white"
-                        />
-
-                        {pickupFocused && (
-                          <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-xl border border-surface-border bg-white shadow-hover">
-                            {pickupText.trim().length < 2 && (
-                              <button
-                                type="button"
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  setPickupFocused(false);
-                                  handleDetectCurrentLocation();
-                                }}
-                                className="flex w-full items-center gap-2.5 border-b border-surface-border/70 bg-brand-50/40 px-3.5 py-2.5 text-left text-xs font-semibold text-brand-700 hover:bg-brand-50"
-                              >
-                                <Crosshair className="h-4 w-4 shrink-0" />
-                                Use Current GPS Location
-                              </button>
-                            )}
-
-                            {pickupAutocomplete.isFetching &&
-                              debouncedPickup.trim().length >= 2 && (
-                                <div className="flex items-center gap-2 border-b border-surface-border/60 bg-surface-secondary/50 px-3.5 py-2 text-xs text-text-muted">
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-500" />
-                                  Finding more matching places...
-                                </div>
-                              )}
-
-                            {pickupSuggestions.length > 0 ? (
-                              pickupSuggestions.map((pred) => (
-                                <button
-                                  key={pred.place_id}
-                                  type="button"
-                                  onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    handleSelectPickupPrediction(pred);
-                                  }}
-                                  className="flex w-full items-start justify-between gap-2 border-b border-surface-border/60 px-3.5 py-2.5 text-left last:border-0 hover:bg-surface-secondary"
-                                >
-                                  <div className="flex min-w-0 items-start gap-2.5">
-                                    {pred.result_type === "recent" ? (
-                                      <Clock className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" />
-                                    ) : pred.result_type === "saved" ? (
-                                      <Home className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
-                                    ) : (
-                                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-status-success" />
-                                    )}
-                                    <div className="min-w-0">
-                                      <p className="truncate text-sm font-medium text-text-primary">
-                                        {pred.main_text || pred.description}
-                                      </p>
-                                      {pred.secondary_text && (
-                                        <p className="truncate text-xs text-text-muted">
-                                          {pred.secondary_text}
-                                        </p>
-                                      )}
-                                    </div>
-                                  </div>
-                                  {pred.result_type === "service_zone" && (
-                                    <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                                      Area
-                                    </span>
-                                  )}
-                                </button>
-                              ))
-                            ) : !pickupAutocomplete.isFetching ? (
-                              <p className="px-3.5 py-2.5 text-xs text-text-muted">
-                                Type at least 2 letters of any street, colony, metro, or landmark.
-                              </p>
-                            ) : null}
-
-                            <div className="flex items-center justify-between gap-2 border-t border-surface-border bg-surface-secondary/60 px-3.5 py-2">
-                              {pickupText.trim().length >= 2 ? (
-                                <button
-                                  type="button"
-                                  onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    setPickupFocused(false);
-                                    void resolveTypedAddress(
-                                      pickupText,
-                                      pickupSuggestions,
-                                      handleSelectPickupPrediction,
-                                      (pt) => {
-                                        setPickupPoint(pt);
-                                        setPickupText(pt.label || "");
-                                      }
-                                    );
-                                  }}
-                                  className="text-xs font-semibold text-brand-600 hover:underline truncate"
-                                >
-                                  Search &ldquo;{pickupText.trim()}&rdquo;
-                                </button>
-                              ) : (
-                                <span className="text-[11px] text-text-muted">
-                                  Or set directly on map
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  setPickupFocused(false);
-                                  setSelectMode("pickup");
-                                }}
-                                className="shrink-0 text-xs font-semibold text-text-primary hover:text-brand-600"
-                              >
-                                Pin on Map
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
+                      <LocationSearchInput
+                        mode="pickup"
+                        label="Pickup"
+                        placeholder="Search pickup landmark, sector, or colony..."
+                        value={pickupText}
+                        onChangeValue={setPickupText}
+                        suggestions={pickupSuggestions}
+                        isFetching={pickupAutocomplete.isFetching}
+                        focused={pickupFocused}
+                        onFocusChange={setPickupFocused}
+                        selectModeActive={selectMode === "pickup"}
+                        onToggleSelectMode={() =>
+                          setSelectMode(selectMode === "pickup" ? null : "pickup")
+                        }
+                        onSelectPrediction={handleSelectPickupPrediction}
+                        onClear={() => {
+                          setPickupText("");
+                          setPickupPoint(null);
+                          setEstimate(null);
+                          setRouteError(null);
+                          setPickupFocused(true);
+                        }}
+                        onResolveTyped={() =>
+                          void resolveTypedAddress(
+                            pickupText,
+                            pickupSuggestions,
+                            handleSelectPickupPrediction,
+                            (pt) => {
+                              setPickupPoint(pt);
+                              setPickupText(pt.label || "");
+                            }
+                          )
+                        }
+                        onUseGps={() => void handleDetectCurrentLocation()}
+                        detectingGps={detectingGps}
+                        gpsAccuracyLabel={formatAccuracyLabel(userGpsLocation?.accuracy)}
+                        biasOrigin={biasOrigin}
+                        selectedAreaName={selectedAreaZone?.main_text || selectedCity?.name}
+                        pinButtonLabel="Pin"
+                        className="bg-white"
+                      />
 
                       <div className="border-t border-dashed border-surface-border" />
 
-                      {/* Destination Input + Autocomplete */}
-                      <div className="relative space-y-1">
-                        <div className="flex items-center justify-between">
-                          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-brand-600">
-                            <span className="h-2 w-2 rounded-sm bg-brand-500" />
-                            Where to?
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectMode(
-                                selectMode === "dropoff" ? null : "dropoff"
-                              )
+                      <LocationSearchInput
+                        mode="dropoff"
+                        label="Where to?"
+                        placeholder="Search destination, metro, mall, or street..."
+                        value={destText}
+                        onChangeValue={setDestText}
+                        suggestions={destSuggestions}
+                        isFetching={destAutocomplete.isFetching}
+                        focused={destFocused}
+                        onFocusChange={setDestFocused}
+                        selectModeActive={selectMode === "dropoff"}
+                        onToggleSelectMode={() =>
+                          setSelectMode(selectMode === "dropoff" ? null : "dropoff")
+                        }
+                        onSelectPrediction={handleSelectDestPrediction}
+                        onClear={() => {
+                          setDestText("");
+                          setDestPoint(null);
+                          setEstimate(null);
+                          setRouteError(null);
+                          setDestFocused(true);
+                        }}
+                        onResolveTyped={() =>
+                          void resolveTypedAddress(
+                            destText,
+                            destSuggestions,
+                            handleSelectDestPrediction,
+                            (pt) => {
+                              setDestPoint(pt);
+                              setDestText(pt.label || "");
                             }
-                            className={cn(
-                              "rounded px-1.5 py-0.5 text-[11px] font-semibold",
-                              selectMode === "dropoff"
-                                ? "bg-brand-500 text-white"
-                                : "bg-white text-text-secondary hover:text-text-primary"
-                            )}
-                          >
-                            {selectMode === "dropoff" ? "Tap Map..." : "Pick on Map"}
-                          </button>
-                        </div>
-
-                        <Input
-                          placeholder="Search destination, metro, mall, road..."
-                          value={destText}
-                          onFocus={() => setDestFocused(true)}
-                          onBlur={() => setTimeout(() => setDestFocused(false), 180)}
-                          onChange={(e) => setDestText(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key !== "Enter") return;
-                            e.preventDefault();
-                            setDestFocused(false);
-                            void resolveTypedAddress(
-                              destText,
-                              destSuggestions,
-                              handleSelectDestPrediction,
-                              (pt) => {
-                                setDestPoint(pt);
-                                setDestText(pt.label || "");
-                              }
-                            );
-                          }}
-                          leftIcon={<Search className="h-4 w-4 text-brand-500" />}
-                          rightIcon={
-                            destAutocomplete.isFetching ? (
-                              <Loader2 className="h-4 w-4 animate-spin text-text-muted" />
-                            ) : destText ? (
-                              <button
-                                type="button"
-                                aria-label="Clear destination"
-                                onClick={() => {
-                                  setDestText("");
-                                  setDestPoint(null);
-                                  setEstimate(null);
-                                  setRouteError(null);
-                                  setDestFocused(true);
-                                }}
-                                className="rounded p-0.5 text-text-muted hover:text-text-primary"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            ) : undefined
-                          }
-                          className="h-11 bg-white text-sm font-medium shadow-sm"
-                        />
-
-                        {destFocused && (
-                          <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-xl border border-surface-border bg-white shadow-hover">
-                            {destAutocomplete.isFetching &&
-                              debouncedDest.trim().length >= 2 && (
-                                <div className="flex items-center gap-2 border-b border-surface-border/60 bg-surface-secondary/50 px-3.5 py-2 text-xs text-text-muted">
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-500" />
-                                  Finding matching destinations...
-                                </div>
-                              )}
-
-                            {destSuggestions.length > 0 ? (
-                              destSuggestions.map((pred) => (
-                                <button
-                                  key={pred.place_id}
-                                  type="button"
-                                  onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    handleSelectDestPrediction(pred);
-                                  }}
-                                  className="flex w-full items-start justify-between gap-2 border-b border-surface-border/60 px-3.5 py-2.5 text-left last:border-0 hover:bg-surface-secondary"
-                                >
-                                  <div className="flex min-w-0 items-start gap-2.5">
-                                    {pred.result_type === "recent" ? (
-                                      <Clock className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" />
-                                    ) : pred.result_type === "saved" ? (
-                                      <Home className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
-                                    ) : (
-                                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
-                                    )}
-                                    <div className="min-w-0">
-                                      <p className="truncate text-sm font-medium text-text-primary">
-                                        {pred.main_text || pred.description}
-                                      </p>
-                                      {pred.secondary_text && (
-                                        <p className="truncate text-xs text-text-muted">
-                                          {pred.secondary_text}
-                                        </p>
-                                      )}
-                                    </div>
-                                  </div>
-                                  {pred.result_type === "service_zone" && (
-                                    <span className="shrink-0 rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-semibold text-brand-700">
-                                      Area
-                                    </span>
-                                  )}
-                                </button>
-                              ))
-                            ) : !destAutocomplete.isFetching ? (
-                              <p className="px-3.5 py-2.5 text-xs text-text-muted">
-                                Type 2+ letters of any landmark, area, metro, or station.
-                              </p>
-                            ) : null}
-
-                            <div className="flex items-center justify-between gap-2 border-t border-surface-border bg-surface-secondary/60 px-3.5 py-2">
-                              {destText.trim().length >= 2 ? (
-                                <button
-                                  type="button"
-                                  onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    setDestFocused(false);
-                                    void resolveTypedAddress(
-                                      destText,
-                                      destSuggestions,
-                                      handleSelectDestPrediction,
-                                      (pt) => {
-                                        setDestPoint(pt);
-                                        setDestText(pt.label || "");
-                                      }
-                                    );
-                                  }}
-                                  className="text-xs font-semibold text-brand-600 hover:underline truncate"
-                                >
-                                  Search &ldquo;{destText.trim()}&rdquo;
-                                </button>
-                              ) : (
-                                <span className="text-[11px] text-text-muted">
-                                  Or tap directly on the map
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  setDestFocused(false);
-                                  setSelectMode("dropoff");
-                                }}
-                                className="shrink-0 text-xs font-semibold text-text-primary hover:text-brand-600"
-                              >
-                                Pick on Map
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
+                          )
+                        }
+                        biasOrigin={biasOrigin}
+                        selectedAreaName={selectedAreaZone?.main_text || selectedCity?.name}
+                        pinButtonLabel="Pick on Map"
+                        className="h-11 bg-white text-sm font-medium shadow-sm"
+                      />
                     </div>
                   </div>
 

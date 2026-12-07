@@ -50,7 +50,6 @@ type AuthView = "credentials" | "otp";
 
 export function PortalAuthCard({ role }: PortalAuthCardProps) {
   const router = useRouter();
-  const { userType } = useAuthStore();
   const isCaptain = role === "captain";
   const targetRoute = isCaptain ? "/captain" : "/ride";
 
@@ -89,15 +88,20 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
   const envGoogleClientId = (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "").trim();
   const effectiveGoogleClientId =
     envGoogleClientId || providersQuery.data?.google_client_id || null;
+  const otpEnabled = Boolean(providersQuery.data?.otp_enabled);
 
-  // Auto-resume active session so returning users go straight in without logging in again
+  // Guard against firing auto-redirect after an active signup/signin mutation already chose a route
+  const authFlowStartedRef = React.useRef(false);
+
+  // Auto-resume active session on mount so returning users go straight in without logging in again
   React.useEffect(() => {
     let active = true;
     const checkExisting = async () => {
       try {
-        if (userType === role) {
+        const currentUserType = useAuthStore.getState().userType;
+        if (!authFlowStartedRef.current && currentUserType === role) {
           const valid = await apiClient.ensureValidSession();
-          if (active && valid) {
+          if (active && valid && !authFlowStartedRef.current) {
             router.replace(targetRoute);
             return;
           }
@@ -110,7 +114,7 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
     return () => {
       active = false;
     };
-  }, [role, userType, router, targetRoute]);
+  }, [role, router, targetRoute]);
 
   React.useEffect(() => {
     if (countdown <= 0) return;
@@ -122,9 +126,11 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
 
   const handleGoogleCredential = async (payload: GoogleAuthPayload) => {
     setFormError("");
+    authFlowStartedRef.current = true;
     try {
       await googleAuth.mutateAsync(payload);
     } catch (err) {
+      authFlowStartedRef.current = false;
       setFormError(extractApiErrorMessage(err, "Google Sign-In failed. Please try again."));
     }
   };
@@ -140,12 +146,14 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
       return;
     }
     setFormError("");
+    authFlowStartedRef.current = true;
     try {
       await passwordLogin.mutateAsync({
         identifier: identifier.trim(),
         password: loginPassword,
       });
     } catch (err) {
+      authFlowStartedRef.current = false;
       setFormError(extractApiErrorMessage(err, "Invalid credentials."));
     }
   };
@@ -165,6 +173,7 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
       return;
     }
     setFormError("");
+    authFlowStartedRef.current = true;
     try {
       await passwordRegister.mutateAsync({
         full_name: fullName.trim(),
@@ -173,6 +182,7 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
         password: signupPassword,
       });
     } catch (err) {
+      authFlowStartedRef.current = false;
       setFormError(extractApiErrorMessage(err, "Could not create account."));
     }
   };
@@ -568,19 +578,21 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
                 onCredential={handleGoogleCredential}
               />
 
-              <div className="pt-0.5 text-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setView("otp");
-                    setOtpStep("phone");
-                    setFormError("");
-                  }}
-                  className="text-xs font-medium text-text-secondary hover:text-brand-600"
-                >
-                  Prefer a 1-time code? Sign in with Mobile OTP instead
-                </button>
-              </div>
+              {otpEnabled && (
+                <div className="pt-0.5 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setView("otp");
+                      setOtpStep("phone");
+                      setFormError("");
+                    }}
+                    className="text-xs font-medium text-text-secondary hover:text-brand-600"
+                  >
+                    Prefer a 1-time code? Sign in with Mobile OTP instead
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

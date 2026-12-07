@@ -309,6 +309,8 @@ export function usePlacesAutocomplete(
     lng?: number;
     cityId?: string | null;
     cityName?: string | null;
+    zoneId?: string | null;
+    radiusKm?: number;
   }
 ) {
   const trimmed = query.trim();
@@ -320,6 +322,7 @@ export function usePlacesAutocomplete(
       bias?.lat != null ? Number(bias.lat.toFixed(3)) : null,
       bias?.lng != null ? Number(bias.lng.toFixed(3)) : null,
       bias?.cityId ?? null,
+      bias?.zoneId ?? null,
     ],
     queryFn: ({ signal }) =>
       apiClient.get<{
@@ -334,6 +337,8 @@ export function usePlacesAutocomplete(
             : {}),
           ...(bias?.cityId ? { city_id: bias.cityId } : {}),
           ...(bias?.cityName ? { city_name: bias.cityName } : {}),
+          ...(bias?.zoneId ? { zone_id: bias.zoneId } : {}),
+          ...(bias?.radiusKm ? { radius_km: bias.radiusKm } : {}),
         },
         { signal }
       ),

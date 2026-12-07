@@ -172,6 +172,17 @@ export function GoogleSignInButton({
       return;
     }
     setOpeningPopup(true);
+    const timeoutId = window.setTimeout(() => {
+      setOpeningPopup(false);
+    }, 45000);
+    const onFocusBack = () => {
+      window.setTimeout(() => {
+        setOpeningPopup(false);
+        window.clearTimeout(timeoutId);
+      }, 900);
+      window.removeEventListener("focus", onFocusBack);
+    };
+    window.addEventListener("focus", onFocusBack, { once: true });
     tokenClientRef.current.requestAccessToken({ prompt: "select_account" });
   };
 

@@ -19,6 +19,7 @@ import { NotificationBell } from "@/components/shared/NotificationBell";
 import { ReisenLogo } from "@/components/shared/ReisenLogo";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { apiClient } from "@/lib/api-client";
+import { getAccurateCurrentPosition } from "@/lib/geolocation";
 import { useLogout } from "@/hooks/useAuth";
 import { useAuthStore } from "@/store/authStore";
 import {
@@ -83,7 +84,7 @@ export function CaptainShell({ children }: { children: React.ReactNode }) {
   const captainStatus = profile?.status ?? "pending_verification";
   const isApproved = captainStatus === "approved";
 
-  const handleToggleOnline = (checked: boolean) => {
+  const handleToggleOnline = async (checked: boolean) => {
     if (checked && !isApproved) {
       toast.error(
         "Approval required",
@@ -93,19 +94,19 @@ export function CaptainShell({ children }: { children: React.ReactNode }) {
       return;
     }
     if (typeof window !== "undefined" && navigator.geolocation && checked) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          toggleAvailability.mutate({
-            is_online: checked,
-            latitude: Number(pos.coords.latitude.toFixed(6)),
-            longitude: Number(pos.coords.longitude.toFixed(6)),
-          });
-        },
-        () => {
-          toggleAvailability.mutate({ is_online: checked });
-        },
-        { timeout: 4000 }
-      );
+      try {
+        const reading = await getAccurateCurrentPosition({
+          desiredAccuracyMeters: 45,
+          maxWaitMs: 3500,
+        });
+        toggleAvailability.mutate({
+          is_online: checked,
+          latitude: reading.lat,
+          longitude: reading.lng,
+        });
+      } catch {
+        toggleAvailability.mutate({ is_online: checked });
+      }
     } else {
       toggleAvailability.mutate({ is_online: checked });
     }

@@ -244,29 +244,42 @@ ALLOWED_DOC_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
 ALLOWED_DOC_MIMES = {
     "image/jpeg",
     "image/jpg",
+    "image/pjpeg",
     "image/png",
+    "image/x-png",
     "image/webp",
     "application/pdf",
+}
+MIME_ALIASES = {
+    "image/jpg": "image/jpeg",
+    "image/pjpeg": "image/jpeg",
+    "image/x-png": "image/png",
 }
 EXT_BY_MIME = {
     "image/jpeg": ".jpg",
     "image/jpg": ".jpg",
+    "image/pjpeg": ".jpg",
     "image/png": ".png",
+    "image/x-png": ".png",
     "image/webp": ".webp",
     "application/pdf": ".pdf",
 }
 
 
-def _matches_allowed_magic_bytes(content: bytes) -> bool:
+def _detect_magic_mime(content: bytes) -> Optional[str]:
     if content.startswith(b"\xff\xd8\xff"):
-        return True
+        return "image/jpeg"
     if content.startswith(b"\x89PNG\r\n\x1a\n"):
-        return True
+        return "image/png"
     if content.startswith(b"RIFF") and len(content) >= 12 and content[8:12] == b"WEBP":
-        return True
-    if content.startswith(b"%PDF-"):
-        return True
-    return False
+        return "image/webp"
+    if b"%PDF-" in content[:1024]:
+        return "application/pdf"
+    return None
+
+
+def _matches_allowed_magic_bytes(content: bytes) -> bool:
+    return _detect_magic_mime(content) is not None
 
 
 CAPTAIN_KYC_DECLARATION_TEXT = (
@@ -317,30 +330,41 @@ async def upload_document(
     raw_name = os.path.basename(file.filename or "document")
     ext = Path(raw_name).suffix.lower()
     mime = (file.content_type or "").lower().split(";")[0].strip()
+    mime = MIME_ALIASES.get(mime, mime)
+    detected_magic_mime = _detect_magic_mime(content)
 
-    if ext and ext not in ALLOWED_DOC_EXTENSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported file format. Please upload JPG, PNG, WEBP, or PDF.",
-        )
-    if mime and mime != "application/octet-stream" and mime not in ALLOWED_DOC_MIMES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported file MIME type. Please upload JPG, PNG, WEBP, or PDF.",
-        )
-    if settings.is_production and not _matches_allowed_magic_bytes(content):
+    if settings.is_production and detected_magic_mime is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="File content does not match a valid JPG, PNG, WEBP, or PDF signature.",
         )
+    if ext and ext not in ALLOWED_DOC_EXTENSIONS and detected_magic_mime is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported file format. Please upload JPG, PNG, WEBP, or PDF.",
+        )
+    if (
+        mime
+        and mime != "application/octet-stream"
+        and mime not in ALLOWED_DOC_MIMES
+        and detected_magic_mime is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported file MIME type. Please upload JPG, PNG, WEBP, or PDF.",
+        )
 
-    resolved_mime = mime if mime and mime != "application/octet-stream" else {
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".png": "image/png",
-        ".webp": "image/webp",
-        ".pdf": "application/pdf",
-    }.get(ext, "application/octet-stream")
+    resolved_mime = (
+        detected_magic_mime
+        or (mime if mime and mime != "application/octet-stream" else None)
+        or {
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
+            ".webp": "image/webp",
+            ".pdf": "application/pdf",
+        }.get(ext, "application/octet-stream")
+    )
 
     safe_ext = ext or EXT_BY_MIME.get(resolved_mime, ".bin")
     safe_name = f"{uuid4().hex}{safe_ext}"
@@ -421,7 +445,8 @@ async def download_my_document_file(
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
-    safe_disp_name = Path(doc.file_name or "document").name.replace('"', "").replace("\n", "")
+    raw_disp_name = Path(doc.file_name or "document").name.replace('"', "").replace("\n", "")
+    safe_disp_name = raw_disp_name.encode("ascii", "ignore").decode("ascii").strip() or "document"
     media_type = doc.mime_type or "application/octet-stream"
 
     if doc.file_data is not None:

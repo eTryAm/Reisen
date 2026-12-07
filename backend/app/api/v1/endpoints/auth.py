@@ -56,6 +56,43 @@ router = APIRouter()
 settings = get_settings()
 
 
+def _extract_client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first[:64]
+    if request.client and request.client.host:
+        return str(request.client.host)[:64]
+    return "unknown"
+
+
+async def _safe_redis_get_int(redis: aioredis.Redis, key: str) -> int:
+    try:
+        raw = await redis.get(key)
+        return int(raw or 0)
+    except Exception:
+        return 0
+
+
+async def _safe_redis_incr_with_ttl(redis: aioredis.Redis, key: str, ttl_seconds: int) -> None:
+    try:
+        pipe = redis.pipeline()
+        pipe.incr(key)
+        pipe.expire(key, ttl_seconds)
+        await pipe.execute()
+    except Exception:
+        pass
+
+
+async def _safe_redis_delete(redis: aioredis.Redis, *keys: str) -> None:
+    try:
+        if keys:
+            await redis.delete(*keys)
+    except Exception:
+        pass
+
+
 def _user_type_value(user: User) -> str:
     return user.user_type.value if hasattr(user.user_type, "value") else str(user.user_type)
 
@@ -303,9 +340,9 @@ async def _register_with_password(
             detail="A 10-digit mobile number is required to register as a Captain.",
         )
 
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _extract_client_ip(request)
     rate_key = f"register_rate:{client_ip}"
-    reg_count = int(await redis.get(rate_key) or 0)
+    reg_count = await _safe_redis_get_int(redis, rate_key)
     if reg_count >= 25:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -354,10 +391,7 @@ async def _register_with_password(
                 detail="An account with this email already exists. Please sign in instead.",
             )
 
-    pipe = redis.pipeline()
-    pipe.incr(rate_key)
-    pipe.expire(rate_key, 3600)
-    await pipe.execute()
+    await _safe_redis_incr_with_ttl(redis, rate_key, 3600)
 
     user = User(
         mobile_number=payload.mobile_number,
@@ -401,9 +435,9 @@ async def _login_with_password(
                 detail="Enter a valid 10-digit Indian mobile number or email address.",
             ) from exc
 
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _extract_client_ip(request)
     fail_key = f"login_fail:{expected_user_type.value}:{ident_value}:{client_ip}"
-    fails = int(await redis.get(fail_key) or 0)
+    fails = await _safe_redis_get_int(redis, fail_key)
     if fails >= 10:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -418,8 +452,7 @@ async def _login_with_password(
 
     user = (await db.execute(stmt)).scalar_one_or_none()
     if user is None:
-        await redis.incr(fail_key)
-        await redis.expire(fail_key, 900)
+        await _safe_redis_incr_with_ttl(redis, fail_key, 900)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid mobile/email or password.",
@@ -439,14 +472,13 @@ async def _login_with_password(
         )
 
     if not verify_password(payload.password, user.hashed_password):
-        await redis.incr(fail_key)
-        await redis.expire(fail_key, 900)
+        await _safe_redis_incr_with_ttl(redis, fail_key, 900)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid mobile/email or password.",
         )
 
-    await redis.delete(fail_key)
+    await _safe_redis_delete(redis, fail_key)
     profile = await _ensure_profile_and_role_entities(user, expected_user_type, db)
     return await _issue_token_response(user, db, profile=profile)
 
@@ -631,9 +663,9 @@ async def admin_login(
 ):
     """Authenticate admin user with email, password, and brute-force rate limit."""
     email_norm = payload.email.strip().lower()
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _extract_client_ip(request)
     fail_key = f"admin_login_fail:{email_norm}:{client_ip}"
-    fails = int(await redis.get(fail_key) or 0)
+    fails = await _safe_redis_get_int(redis, fail_key)
     if fails >= 10:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -649,8 +681,7 @@ async def admin_login(
     )
     user = result.scalar_one_or_none()
     if not user or not user.hashed_password or not verify_password(payload.password, user.hashed_password):
-        await redis.incr(fail_key)
-        await redis.expire(fail_key, 900)
+        await _safe_redis_incr_with_ttl(redis, fail_key, 900)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
@@ -661,7 +692,7 @@ async def admin_login(
             detail="Account is deactivated",
         )
 
-    await redis.delete(fail_key)
+    await _safe_redis_delete(redis, fail_key)
     return await _issue_token_response(user, db)
 
 
@@ -683,8 +714,13 @@ async def refresh_access_token(
     except JWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired refresh token")
 
-    if jti and await redis.get(f"revoked_token:{jti}"):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token has been revoked")
+    try:
+        if jti and await redis.get(f"revoked_token:{jti}"):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token has been revoked")
+    except HTTPException:
+        raise
+    except Exception:
+        pass
 
     result = await db.execute(
         select(User).where(User.id == UUID(user_id), User.deleted_at.is_(None), User.is_active.is_(True))

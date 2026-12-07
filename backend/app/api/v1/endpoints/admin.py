@@ -519,7 +519,8 @@ async def download_captain_document_file(
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document record not found")
 
-    safe_disp_name = Path(doc.file_name or "document").name.replace('"', "").replace("\n", "")
+    raw_disp_name = Path(doc.file_name or "document").name.replace('"', "").replace("\n", "")
+    safe_disp_name = raw_disp_name.encode("ascii", "ignore").decode("ascii").strip() or "document"
     media_type = doc.mime_type or "application/octet-stream"
 
     if doc.file_data is not None:

@@ -81,6 +81,7 @@ export interface AutocompletePrediction {
   latitude?: number | null;
   longitude?: number | null;
   result_type?: string | null;
+  distance_km?: number | null;
 }
 
 export interface SOSHelpline {

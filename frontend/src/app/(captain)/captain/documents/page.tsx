@@ -207,6 +207,7 @@ export default function CaptainDocumentsPage() {
   const saveDeclaration = useSaveCaptainKycDeclaration();
 
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const activeDocTypeRef = React.useRef<string | null>(null);
   const [activeDocType, setActiveDocType] = React.useState<string | null>(null);
   const [showOptional, setShowOptional] = React.useState(false);
 
@@ -240,20 +241,32 @@ export default function CaptainDocumentsPage() {
   }, [previewDoc]);
 
   const triggerUpload = (docType: string) => {
+    activeDocTypeRef.current = docType;
     setActiveDocType(docType);
-    fileInputRef.current?.click();
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+      fileInputRef.current.click();
+    }
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !activeDocType) return;
+    const targetDocType = activeDocTypeRef.current ?? activeDocType;
+    e.target.value = "";
+    if (!file || !targetDocType) {
+      activeDocTypeRef.current = null;
+      setActiveDocType(null);
+      return;
+    }
     try {
       await uploadDoc.mutateAsync({
-        documentType: activeDocType,
+        documentType: targetDocType,
         file,
       });
+    } catch {
+      // Handled via uploadDoc.onError toast
     } finally {
-      e.target.value = "";
+      activeDocTypeRef.current = null;
       setActiveDocType(null);
     }
   };
@@ -420,7 +433,7 @@ export default function CaptainDocumentsPage() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/png,image/jpeg,image/webp,.pdf"
+        accept="image/*,.pdf"
         className="hidden"
         onChange={handleFileChange}
       />

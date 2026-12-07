@@ -114,11 +114,18 @@ class ApiClient {
   }
 
   private setupInterceptors() {
-    // Request: attach token unless caller passed an explicit Authorization header
+    // Request: attach token and clear default Content-Type for FormData so browser sets multipart boundary
     this.client.interceptors.request.use((config) => {
       const token = this.getAccessToken();
       if (token && !config.headers.Authorization) {
         config.headers.Authorization = `Bearer ${token}`;
+      }
+      if (typeof FormData !== "undefined" && config.data instanceof FormData) {
+        if (typeof config.headers.delete === "function") {
+          config.headers.delete("Content-Type");
+        } else {
+          delete config.headers["Content-Type"];
+        }
       }
       return config;
     });
@@ -278,12 +285,12 @@ class ApiClient {
 
   postForm = <T>(url: string, formData: FormData) =>
     this.client
-      .post<T>(url, formData, { headers: { "Content-Type": "multipart/form-data" } })
+      .post<T>(url, formData, { timeout: 90000 })
       .then((r) => r.data);
 
   putForm = <T>(url: string, formData: FormData) =>
     this.client
-      .put<T>(url, formData, { headers: { "Content-Type": "multipart/form-data" } })
+      .put<T>(url, formData, { timeout: 90000 })
       .then((r) => r.data);
 
   getBlob = (url: string, params?: Record<string, unknown>) =>

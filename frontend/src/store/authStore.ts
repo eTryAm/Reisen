@@ -27,6 +27,7 @@ export const useAuthStore = create<AuthState>()(
       setTokens: (tokens: AuthTokens) => {
         apiClient.setTokens(tokens);
         set({
+          user: null,
           isAuthenticated: true,
           userType: tokens.user_type,
         });

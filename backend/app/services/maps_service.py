@@ -258,12 +258,19 @@ async def _fetch_photon_india(
         "q": cleaned,
         "limit": limit,
         "lang": "en",
-        # India bounding box: [minLon, minLat, maxLon, maxLat]
+        # Clamp strictly to local area bbox when coordinates are supplied; India bbox otherwise.
         "bbox": "68.1,6.5,97.4,35.6",
     }
     if lat is not None and lng is not None:
+        min_lon = max(68.1, round(lng - 0.65, 4))
+        min_lat = max(6.5, round(lat - 0.65, 4))
+        max_lon = min(97.4, round(lng + 0.65, 4))
+        max_lat = min(35.6, round(lat + 0.65, 4))
+        params["bbox"] = f"{min_lon},{min_lat},{max_lon},{max_lat}"
         params["lat"] = lat
         params["lon"] = lng
+        params["location_bias_scale"] = 0.2
+        params["zoom"] = 14
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(2.5, connect=1.5)) as client:
@@ -336,6 +343,79 @@ async def _fetch_photon_india(
     return results
 
 
+def rank_and_filter_predictions(
+    predictions: list[dict[str, Any]],
+    query: str,
+    *,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    radius_km: float = 75.0,
+    limit: int = 12,
+) -> list[dict[str, Any]]:
+    """
+    Attach distance_km from anchor coordinates, drop distant out-of-area matches
+    when local results exist, and rank prefix + proximity matches like Rapido.
+    """
+    q = (query or "").strip().lower()
+    tokens = [tok for tok in q.split() if tok]
+
+    enriched: list[dict[str, Any]] = []
+    for item in predictions:
+        copy = dict(item)
+        ilat = copy.get("latitude")
+        ilng = copy.get("longitude")
+        if lat is not None and lng is not None and ilat is not None and ilng is not None:
+            copy["distance_km"] = round(haversine_km(lat, lng, float(ilat), float(ilng)), 2)
+        enriched.append(copy)
+
+    if lat is not None and lng is not None:
+        max_local_km = max(15.0, min(float(radius_km), 120.0))
+        has_local = any(
+            item.get("distance_km") is not None and item["distance_km"] <= max_local_km
+            for item in enriched
+        )
+        if has_local:
+            enriched = [
+                item
+                for item in enriched
+                if item.get("distance_km") is None or item["distance_km"] <= max_local_km
+            ]
+
+    def _sort_key(item: dict[str, Any]) -> tuple[int, int, float]:
+        main = str(item.get("main_text") or item.get("description") or "").strip().lower()
+        desc = str(item.get("description") or main).lower()
+        words = main.replace(",", " ").replace("-", " ").split()
+        if q and main.startswith(q):
+            text_rank = 0
+        elif q and any(w.startswith(q) for w in words):
+            text_rank = 1
+        elif tokens and all(tok in desc for tok in tokens):
+            text_rank = 2
+        else:
+            text_rank = 3
+
+        dist = item.get("distance_km")
+        if dist is None:
+            dist_tier = 2
+            dist_val = 9999.0
+        else:
+            dist_val = float(dist)
+            if dist_val <= 12.0:
+                dist_tier = 0
+            elif dist_val <= 35.0:
+                dist_tier = 1
+            elif dist_val <= 80.0:
+                dist_tier = 2
+            else:
+                dist_tier = 3
+
+        # Prioritize local matches first whenever anchor coords exist, keeping exact prefix matches first locally
+        return (dist_tier, text_rank, dist_val)
+
+    enriched.sort(key=_sort_key)
+    return enriched[:limit]
+
+
 # ─── Geoapify Geocoding Adapter ────────────────────────────────────────────────
 
 
@@ -406,6 +486,8 @@ class GeoapifyGeocodingProvider(GeocodingProvider):
         }
         if lat is not None and lng is not None:
             _validate_coord(lat, lng, "bias coordinate")
+            # Restrict first to a 65 km circle around the active area so far-away Indian cities do not clutter nearby suggestions
+            params["filter"] = f"circle:{lng},{lat},65000"
             params["bias"] = f"proximity:{lng},{lat}"
 
         geo_task = _http_request_json(
@@ -438,6 +520,29 @@ class GeoapifyGeocodingProvider(GeocodingProvider):
                 seen_titles.add(title_key)
             results.append(norm)
 
+        # Fallback: if strict 65 km circle returned empty, try countrywide proximity-biased search
+        if not results and geo_exc is None and lat is not None and lng is not None:
+            try:
+                broad_params = dict(params)
+                broad_params["filter"] = "countrycode:in"
+                broad_data = await _http_request_json(
+                    "GET",
+                    f"{self._BASE_URL}/autocomplete",
+                    provider_name=self.provider_name,
+                    params=broad_params,
+                )
+                for raw in broad_data.get("results", []):
+                    norm = self._normalize_result(raw)
+                    if norm is None:
+                        continue
+                    coord_key = (round(norm["latitude"], 3), round(norm["longitude"], 3))
+                    if coord_key in seen_coords:
+                        continue
+                    seen_coords.add(coord_key)
+                    results.append(norm)
+            except Exception:
+                pass
+
         # Fallback to Geoapify forward /search when autocomplete returned very few items
         if not results and geo_exc is None:
             try:
@@ -460,7 +565,7 @@ class GeoapifyGeocodingProvider(GeocodingProvider):
                 pass
 
         for item in photon_items:
-            if len(results) >= 12:
+            if len(results) >= 16:
                 break
             coord_key = (round(item["latitude"], 3), round(item["longitude"], 3))
             title_key = item["main_text"].strip().lower()
@@ -474,7 +579,7 @@ class GeoapifyGeocodingProvider(GeocodingProvider):
         if not results and geo_exc is not None:
             raise geo_exc
 
-        return results[:12]
+        return rank_and_filter_predictions(results, cleaned, lat=lat, lng=lng, limit=12)
 
     async def geocode(self, address: str) -> dict[str, Any]:
         cleaned = address.strip()
@@ -758,6 +863,11 @@ class DevFallbackMapsProvider(MappingProvider):
                 "secondary_text": ", ".join(p["description"].split(",")[1:]).strip(),
                 "latitude": p["lat"],
                 "longitude": p["lng"],
+                "distance_km": (
+                    round(haversine_km(lat, lng, p["lat"], p["lng"]), 2)
+                    if lat is not None and lng is not None
+                    else None
+                ),
                 "result_type": "place",
             }
             for p in matches

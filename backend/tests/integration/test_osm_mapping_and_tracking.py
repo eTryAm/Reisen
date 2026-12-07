@@ -607,3 +607,59 @@ async def test_rich_location_search_zone_enrichment_photon_merge_and_ors_steps(
     assert len(route["steps"]) == 2
     assert route["steps"][0]["instruction"] == "Turn left onto AB Road"
     assert route["steps"][0]["distance_meters"] == 850
+
+
+@pytest.mark.asyncio
+async def test_area_scoped_search_filters_distant_cities_and_computes_distance(
+    client, test_db: AsyncSession, monkeypatch
+):
+    from app.services import maps_service
+    from app.services.maps_service import GeoapifyGeocodingProvider
+
+    city_id = await _seed_osm_city(test_db)
+    _, p_headers = await _auth_user(client, "passenger", "9500003333")
+
+    monkeypatch.setenv("GEOAPIFY_API_KEY", "test-geoapify-key")
+    maps_service.get_settings.cache_clear()
+    try:
+        async def fake_search_places(self, query, lat=None, lng=None):
+            return maps_service.rank_and_filter_predictions(
+                [
+                    {
+                        "place_id": "far-del",
+                        "description": "Indiranagar Phase 2, Delhi, Delhi",
+                        "main_text": "Indiranagar Phase 2",
+                        "secondary_text": "Delhi, Delhi",
+                        "latitude": 28.6139,
+                        "longitude": 77.2090,
+                        "result_type": "suburb",
+                    },
+                    {
+                        "place_id": "near-blr",
+                        "description": "Indiranagar 100 Ft Road, Bengaluru, Karnataka",
+                        "main_text": "Indiranagar 100 Ft Road",
+                        "secondary_text": "Bengaluru, Karnataka",
+                        "latitude": 12.9784,
+                        "longitude": 77.6408,
+                        "result_type": "street",
+                    },
+                ],
+                query,
+                lat=lat,
+                lng=lng,
+                radius_km=50.0,
+            )
+
+        monkeypatch.setattr(GeoapifyGeocodingProvider, "search_places", fake_search_places)
+        res = await client.get(
+            f"/api/v1/locations/search?q=Indira&city_id={city_id}&radius_km=40",
+            headers=p_headers,
+        )
+        assert res.status_code == 200, res.text
+        preds = res.json()["predictions"]
+        assert len(preds) == 1
+        assert preds[0]["place_id"] == "near-blr"
+        assert preds[0]["distance_km"] is not None
+        assert preds[0]["distance_km"] < 20.0
+    finally:
+        maps_service.get_settings.cache_clear()

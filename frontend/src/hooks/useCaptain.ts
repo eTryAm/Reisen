@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
+import { prepareDocumentUploadFile } from "@/lib/image-upload";
 import { extractApiErrorMessage } from "@/hooks/useGeography";
 import {
   CaptainActiveRide,
@@ -313,16 +314,17 @@ export function useUploadCaptainDocument() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({
+    mutationFn: async ({
       documentType,
       file,
     }: {
       documentType: string;
       file: File;
     }) => {
+      const preparedFile = await prepareDocumentUploadFile(file);
       const formData = new FormData();
       formData.append("document_type", documentType);
-      formData.append("file", file);
+      formData.append("file", preparedFile, preparedFile.name);
       return apiClient.postForm<CaptainDocument>(
         "/captains/me/documents",
         formData
@@ -352,7 +354,7 @@ export function useSubmitCaptainWeeklyDispatch() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (payload: {
+    mutationFn: async (payload: {
       paidConfirmed: boolean;
       utrReference: string;
       expectedAmountPaise: number;
@@ -367,7 +369,8 @@ export function useSubmitCaptainWeeklyDispatch() {
         formData.append("captain_note", payload.captainNote.trim());
       }
       if (payload.proofFile) {
-        formData.append("proof_file", payload.proofFile);
+        const preparedProof = await prepareDocumentUploadFile(payload.proofFile);
+        formData.append("proof_file", preparedProof, preparedProof.name);
       }
       return apiClient.postForm<WeeklyDispatchItem>(
         "/captains/me/weekly-dispatch/submit",

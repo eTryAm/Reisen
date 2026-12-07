@@ -15,6 +15,7 @@ import {
 import { NearbyCaptain, ServiceZone } from "@/types";
 import { extractZoneRing, getCityCenter } from "./CityCenterHelper";
 import { createMapPinIcon, resolveMapTileConfig } from "./tileConfig";
+import { getAccurateCurrentPosition } from "@/lib/geolocation";
 import { useMapsClientConfig } from "@/hooks/usePassenger";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/Toast";
@@ -418,39 +419,24 @@ export default function PassengerRideMapInner({
     }
   };
 
-  const handleLocateMeClick = () => {
-    if (typeof window === "undefined" || !navigator.geolocation) {
-      toast.error(
-        "Geolocation unavailable",
-        "Your browser does not support GPS location detection."
-      );
-      return;
-    }
-
+  const handleLocateMeClick = async () => {
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocating(false);
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        onLocateMe?.(lat, lng, pos.coords.accuracy);
-      },
-      (err) => {
-        setLocating(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          toast.error(
-            "Location permission denied",
-            "Enable browser location access or pick your pickup point on the map."
-          );
-        } else {
-          toast.error(
-            "Could not detect GPS location",
-            "Please search your pickup address or drag the pickup pin."
-          );
-        }
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+    try {
+      const reading = await getAccurateCurrentPosition({
+        desiredAccuracyMeters: 35,
+        maxWaitMs: 6000,
+      });
+      onLocateMe?.(reading.lat, reading.lng, reading.accuracy);
+    } catch (err) {
+      toast.error(
+        "Could not detect exact GPS location",
+        err instanceof Error
+          ? err.message
+          : "Please search your pickup address or drag the pickup pin."
+      );
+    } finally {
+      setLocating(false);
+    }
   };
 
   return (

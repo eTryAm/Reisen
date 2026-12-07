@@ -6,9 +6,11 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator, model_vali
 
 
 def clean_indian_mobile(v: str) -> str:
-    cleaned = re.sub(r"[\s\-\+]", "", v)
+    cleaned = re.sub(r"[\s\-\+\(\)]", "", v)
     if cleaned.startswith("91") and len(cleaned) == 12:
         cleaned = cleaned[2:]
+    elif cleaned.startswith("0") and len(cleaned) == 11:
+        cleaned = cleaned[1:]
     if not re.match(r"^[6-9]\d{9}$", cleaned):
         raise ValueError("Invalid Indian mobile number")
     return cleaned

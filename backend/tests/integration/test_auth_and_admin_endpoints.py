@@ -1412,4 +1412,48 @@ async def test_captain_full_profile_and_vehicle_storage_for_admin_audit(
     assert target["vehicles"][0]["is_active"] is True
 
 
+@pytest.mark.asyncio
+async def test_document_upload_handles_unicode_filename_and_leading_zero_mobile_auth(
+    client, test_db: AsyncSession
+):
+    # Leading '0' in 11-digit Indian number works identically on signup & login
+    reg = await client.post(
+        "/api/v1/auth/captain/register",
+        json={
+            "full_name": "Rohan Verma",
+            "mobile_number": "09811122233",
+            "password": "StrongPassword!1",
+        },
+        headers={"X-Forwarded-For": "203.0.113.10"},
+    )
+    assert reg.status_code == 201, reg.text
+
+    login = await client.post(
+        "/api/v1/auth/captain/login",
+        json={"identifier": "9811122233", "password": "StrongPassword!1"},
+        headers={"X-Forwarded-For": "203.0.113.11"},
+    )
+    assert login.status_code == 200, login.text
+    cap_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    # JPEG magic bytes with non-ASCII filename + octet-stream MIME uploads cleanly & streams back
+    jpeg_bytes = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+    upload_res = await client.post(
+        "/api/v1/captains/me/documents",
+        data={"document_type": "aadhaar_front"},
+        files={"file": ("आधार_front.jpg", jpeg_bytes, "application/octet-stream")},
+        headers=cap_headers,
+    )
+    assert upload_res.status_code == 201, upload_res.text
+    doc_payload = upload_res.json()
+    assert doc_payload["mime_type"] == "image/jpeg"
+
+    stream_res = await client.get(
+        f"/api/v1/captains/me/documents/{doc_payload['id']}/file",
+        headers=cap_headers,
+    )
+    assert stream_res.status_code == 200
+    assert stream_res.content == jpeg_bytes
+
+
 
