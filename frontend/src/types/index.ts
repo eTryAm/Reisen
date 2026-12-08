@@ -1,4 +1,4 @@
-export type UserType = "passenger" | "captain" | "admin";
+export type UserType = "passenger" | "captain" | "car_provider" | "admin";
 
 export interface User {
   id: string;

@@ -8,6 +8,7 @@ import {
   Bell,
   Bike,
   Building2,
+  Car,
   CreditCard,
   HeadphonesIcon,
   IndianRupee,
@@ -43,6 +44,7 @@ const navSections = [
     items: [
       { href: "/admin/rides", label: "Live & All Rides", icon: Activity },
       { href: "/admin/vehicles", label: "Vehicle Categories", icon: Bike },
+      { href: "/admin/rentals", label: "Rent a Car", icon: Car },
       { href: "/admin/cities", label: "Cities", icon: Building2 },
       { href: "/admin/zones", label: "Zones", icon: MapPin },
     ],
@@ -249,6 +251,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           {[
             { href: "/admin", label: "Dashboard" },
             { href: "/admin/rides", label: "Live Rides" },
+            { href: "/admin/vehicles", label: "Vehicles" },
+            { href: "/admin/rentals", label: "Rent a Car" },
             { href: "/admin/cities", label: "Cities" },
             { href: "/admin/zones", label: "Zones" },
             { href: "/admin/captains", label: "Captains" },
@@ -260,6 +264,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             { href: "/admin/support", label: "Support" },
             { href: "/admin/notifications", label: "Broadcasts" },
             { href: "/admin/roles", label: "Roles" },
+            { href: "/admin/settings", label: "Settings" },
           ].map((item) => (
             <Link
               key={item.href}

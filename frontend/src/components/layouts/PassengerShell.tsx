@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Clock, Home, LogOut, Shield, User } from "lucide-react";
+import { CalendarCheck2, Car, Clock, Home, LogOut, Shield, User } from "lucide-react";
 import { ReisenLogo } from "@/components/shared/ReisenLogo";
 import { useAuthStore } from "@/store/authStore";
 import { apiClient } from "@/lib/api-client";
@@ -15,6 +15,8 @@ import { cn } from "@/lib/utils";
 
 const navItems = [
   { href: "/ride", label: "Home", icon: Home },
+  { href: "/cars", label: "Rent Car", icon: Car },
+  { href: "/rentals", label: "Rentals", icon: CalendarCheck2 },
   { href: "/ride/history", label: "My Rides", icon: Clock },
   { href: "/profile", label: "Profile", icon: User },
 ];
@@ -126,7 +128,7 @@ export function PassengerShell({ children }: { children: React.ReactNode }) {
 
       {/* Dark Mobile Bottom Navigation Bar */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800 bg-slate-950 text-slate-300 md:hidden">
-        <div className="grid h-16 grid-cols-3">
+        <div className="grid h-16 grid-cols-5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active =

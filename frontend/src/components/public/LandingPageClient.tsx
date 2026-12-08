@@ -104,7 +104,7 @@ export function LandingPageClient({
 
           <nav
             aria-label="Primary navigation"
-            className="hidden items-center gap-8 text-sm font-medium text-text-secondary md:flex"
+            className="hidden items-center gap-7 text-sm font-medium text-text-secondary md:flex"
           >
             <a href="#features" className="hover:text-brand-600 transition-colors">
               Why Reisen
@@ -112,12 +112,21 @@ export function LandingPageClient({
             <a href="#how-it-works" className="hover:text-brand-600 transition-colors">
               How it Works
             </a>
+            <Link href="/cars" className="font-semibold text-brand-600 hover:text-brand-700 transition-colors">
+              Rent a Car
+            </Link>
             <a href="#cities" className="hover:text-brand-600 transition-colors">
               Cities
             </a>
           </nav>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <Link
+              href="/cars"
+              className="inline-flex items-center rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-xs sm:text-sm font-semibold text-brand-700 transition-colors hover:bg-brand-100 md:hidden"
+            >
+              Rent a Car
+            </Link>
             <Link
               href="/captain"
               className="hidden rounded-lg px-3.5 py-2 text-sm font-medium text-text-secondary transition-colors hover:bg-surface-tertiary hover:text-text-primary sm:inline-flex"
@@ -126,7 +135,7 @@ export function LandingPageClient({
             </Link>
             <Link
               href="/ride"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-600"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-600"
             >
               Book a Ride
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -157,19 +166,32 @@ export function LandingPageClient({
                 {cfg.hero_subtitle}
               </p>
 
-              <div className="flex flex-wrap items-center gap-4 pt-2">
+              <div className="flex flex-wrap items-center gap-3 sm:gap-4 pt-2">
                 <Link
                   href="/ride"
-                  className="inline-flex items-center gap-2 rounded-xl bg-white px-6 py-3.5 text-base font-bold text-brand-600 shadow-lg transition-all hover:bg-brand-50"
+                  className="inline-flex items-center gap-2 rounded-xl bg-white px-5 sm:px-6 py-3.5 text-sm sm:text-base font-bold text-brand-600 shadow-lg transition-all hover:bg-brand-50"
                 >
                   Book a Ride
                   <ArrowRight className="h-5 w-5" aria-hidden="true" />
                 </Link>
                 <Link
+                  href="/cars"
+                  className="inline-flex items-center gap-2 rounded-xl border-2 border-white bg-slate-950/35 px-5 sm:px-6 py-3.5 text-sm sm:text-base font-bold text-white shadow-lg backdrop-blur-sm transition-all hover:bg-slate-950/55"
+                >
+                  Rent a Car
+                  <ArrowRight className="h-5 w-5" aria-hidden="true" />
+                </Link>
+                <Link
                   href="/captain"
-                  className="inline-flex items-center gap-2 rounded-xl border-2 border-white/60 bg-white/10 px-6 py-3.5 text-base font-semibold text-white backdrop-blur-sm transition-all hover:bg-white/20"
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/50 bg-white/10 px-5 py-3.5 text-sm sm:text-base font-semibold text-white backdrop-blur-sm transition-all hover:bg-white/20"
                 >
                   Become a Captain
+                </Link>
+                <Link
+                  href="/provider/apply"
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/40 bg-white/5 px-5 py-3.5 text-sm sm:text-base font-semibold text-white/95 backdrop-blur-sm transition-all hover:bg-white/15"
+                >
+                  List Rental Cars
                 </Link>
               </div>
 
@@ -601,8 +623,18 @@ export function LandingPageClient({
                   </Link>
                 </li>
                 <li>
+                  <Link href="/cars" className="hover:text-brand-400 transition-colors">
+                    Rent a Car
+                  </Link>
+                </li>
+                <li>
                   <Link href="/captain" className="hover:text-brand-400 transition-colors">
                     Captain Portal
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/provider/apply" className="hover:text-brand-400 transition-colors">
+                    List Rental Cars
                   </Link>
                 </li>
                 <li>
@@ -634,6 +666,15 @@ export function LandingPageClient({
                     className="hover:text-brand-400 transition-colors"
                   >
                     Captain Login
+                  </Link>
+                </li>
+                <li>
+                  <Link
+                    href="/auth/provider"
+                    rel="nofollow"
+                    className="hover:text-brand-400 transition-colors"
+                  >
+                    Rental Partner Login
                   </Link>
                 </li>
                 <li>

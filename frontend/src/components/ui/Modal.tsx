@@ -28,7 +28,7 @@ export function Modal({
         <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm animate-fade-in" />
         <Dialog.Content
           className={cn(
-            "fixed left-1/2 top-1/2 z-50 w-[92vw] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-surface-border bg-surface-primary p-6 shadow-modal animate-slide-up focus:outline-none",
+            "fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-[92vw] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-surface-border bg-surface-primary p-5 sm:p-6 shadow-modal animate-slide-up focus:outline-none",
             className
           )}
         >

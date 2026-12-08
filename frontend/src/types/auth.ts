@@ -2,7 +2,7 @@ export interface AuthTokens {
   access_token: string;
   refresh_token: string;
   token_type: string;
-  user_type: "passenger" | "captain" | "admin";
+  user_type: "passenger" | "captain" | "car_provider" | "admin";
   user_id: string;
   needs_mobile_number?: boolean;
   has_password?: boolean;

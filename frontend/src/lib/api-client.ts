@@ -50,6 +50,8 @@ function isAuthEndpoint(url?: string): boolean {
     url.includes("/auth/admin/login") ||
     url.includes("/auth/passenger/") ||
     url.includes("/auth/captain/") ||
+    url.includes("/auth/provider/login") ||
+    url.includes("/rentals/providers/activate") ||
     url.includes("/auth/providers") ||
     url.includes("/auth/refresh") ||
     url.includes("/auth/logout") ||
@@ -87,8 +89,11 @@ function getLoginRedirectPath(): string {
   const path = window.location.pathname;
   if (path.startsWith("/auth/")) return path;
   if (path.startsWith("/admin")) return "/auth/admin";
+  if (path.startsWith("/provider") && !path.startsWith("/provider/apply") && !path.startsWith("/provider/activate")) {
+    return "/auth/provider";
+  }
   if (path.startsWith("/captain")) return "/auth/captain";
-  if (path.startsWith("/ride") || path.startsWith("/profile")) {
+  if (path.startsWith("/ride") || path.startsWith("/profile") || path.startsWith("/rentals")) {
     return "/auth/passenger";
   }
   return "/";

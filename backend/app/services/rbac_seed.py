@@ -30,6 +30,13 @@ PERMISSIONS: list[tuple[str, str, str, str]] = [
     ("settlement.manage", "Manage Settlements", "Create and settle captain payouts", "financial"),
     ("reports.export", "Export Reports", "Export operational and financial reports", "reports"),
     ("admin.manage", "Manage Admins", "Assign and revoke admin roles", "admin"),
+    ("rental.provider.manage", "Manage Car Providers", "Review, approve, reject, invite, and suspend Rent-a-Car providers", "rentals"),
+    ("rental.listing.manage", "Moderate Car Listings", "Review, approve, hide images, and suspend rental vehicles", "rentals"),
+    ("rental.booking.view", "View Rental Bookings", "Inspect all marketplace car rental bookings", "rentals"),
+    ("rental.booking.manage", "Manage Rental Bookings", "Handle escalated rental cancellations and status overrides", "rentals"),
+    ("rental.dispute.manage", "Manage Rental Disputes", "Investigate and resolve customer/provider rental disputes", "rentals"),
+    ("rental.finance.manage", "Manage Rental Finance", "Oversee rental commissions, payments, and settlements", "rentals"),
+    ("rental.settings.manage", "Configure Rental Marketplace", "Manage platform-wide Rent-a-Car settings and policies", "rentals"),
 ]
 
 ROLE_DEFINITIONS: dict[str, tuple[str, list[str]]] = {
@@ -56,6 +63,11 @@ ROLE_DEFINITIONS: dict[str, tuple[str, list[str]]] = {
             "commission.update",
             "payment.view",
             "reports.export",
+            "rental.provider.manage",
+            "rental.listing.manage",
+            "rental.booking.view",
+            "rental.booking.manage",
+            "rental.dispute.manage",
         ],
     ),
     "Operations Manager": (
@@ -71,6 +83,10 @@ ROLE_DEFINITIONS: dict[str, tuple[str, list[str]]] = {
             "ride.assign",
             "ride.cancel",
             "reports.export",
+            "rental.provider.manage",
+            "rental.listing.manage",
+            "rental.booking.view",
+            "rental.booking.manage",
         ],
     ),
     "Support Executive": (
@@ -81,6 +97,8 @@ ROLE_DEFINITIONS: dict[str, tuple[str, list[str]]] = {
             "ride.view",
             "ride.cancel",
             "passenger.manage",
+            "rental.booking.view",
+            "rental.dispute.manage",
         ],
     ),
     "Finance Manager": (
@@ -92,6 +110,8 @@ ROLE_DEFINITIONS: dict[str, tuple[str, list[str]]] = {
             "payment.view",
             "settlement.manage",
             "reports.export",
+            "rental.booking.view",
+            "rental.finance.manage",
         ],
     ),
 }

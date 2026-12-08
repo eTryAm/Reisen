@@ -25,11 +25,33 @@ from app.models.notification import Notification, NotificationTemplate
 from app.models.audit import AuditLog, AdminActivityLog
 from app.models.site_settings import PlatformSettings
 from app.models.vehicle_category import VehicleCategory, VehicleCategoryAvailability
+from app.models.rental import (
+    RentalAvailabilityBlock,
+    RentalBooking,
+    RentalBookingStatusHistory,
+    RentalDispute,
+    RentalMarketplaceSettings,
+    RentalPaymentRecord,
+    RentalProvider,
+    RentalProviderActivationToken,
+    RentalProviderApplication,
+    RentalProviderDocument,
+    RentalProviderServiceCity,
+    RentalProviderStatusHistory,
+    RentalVehicle,
+    RentalVehicleImage,
+    RentalVehiclePricing,
+)
 
 __all__ = [
     "User", "UserProfile", "Role", "Permission", "UserRole", "RolePermission",
     "City", "ServiceZone", "CitySettings", "ComplianceRecord",
     "VehicleCategory", "VehicleCategoryAvailability",
+    "RentalProviderApplication", "RentalProvider", "RentalProviderServiceCity",
+    "RentalProviderDocument", "RentalProviderActivationToken", "RentalProviderStatusHistory",
+    "RentalVehicle", "RentalVehicleImage", "RentalVehiclePricing", "RentalAvailabilityBlock",
+    "RentalBooking", "RentalBookingStatusHistory", "RentalPaymentRecord",
+    "RentalDispute", "RentalMarketplaceSettings",
     "Captain", "CaptainDocument", "Vehicle", "VehicleDocument",
     "Passenger", "EmergencyContact",
     "PassengerSavedLocation", "PassengerRecentSearch", "PassengerSOSAlert",

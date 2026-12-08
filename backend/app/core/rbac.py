@@ -205,6 +205,16 @@ def require_permission(permission_code: str, global_only: bool = False):
         current_user: User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db),
     ) -> User:
+        user_type_val = (
+            current_user.user_type.value
+            if hasattr(current_user.user_type, "value")
+            else str(current_user.user_type)
+        )
+        if user_type_val != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin account required",
+            )
         if global_only:
             scope = await get_user_role_scopes(current_user.id, permission_code, db)
             if not scope.has_global:
@@ -301,3 +311,4 @@ def require_user_type(*user_types: str):
 require_admin = require_user_type("admin")
 require_captain = require_user_type("captain")
 require_passenger = require_user_type("passenger")
+require_car_provider = require_user_type("car_provider")

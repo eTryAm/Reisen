@@ -169,6 +169,12 @@ async def _ensure_schema_migrated_on_boot() -> None:
                     "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'ride_requests' AND column_name = 'vehicle_category_id')"
                     " AND "
                     "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'vehicles' AND column_name = 'vehicle_category_id')"
+                    " AND "
+                    "to_regclass('public.rental_providers') IS NOT NULL"
+                    " AND "
+                    "to_regclass('public.rental_vehicles') IS NOT NULL"
+                    " AND "
+                    "to_regclass('public.rental_bookings') IS NOT NULL"
                     ")"
                 )
             )
@@ -265,13 +271,17 @@ async def lifespan(app: FastAPI):
         await _ensure_schema_migrated_on_boot()
         await _ensure_default_launch_cities_if_empty()
         try:
+            from app.services.rbac_seed import seed_roles_and_permissions
+            from app.services.rental_settings_service import ensure_rental_marketplace_settings
             from app.services.vehicle_category_service import ensure_default_vehicle_categories
 
             async with AsyncSessionLocal() as db:
+                await seed_roles_and_permissions(db)
                 await ensure_default_vehicle_categories(db, seed_default_fares=True)
+                await ensure_rental_marketplace_settings(db)
                 await db.commit()
         except Exception as exc:
-            logger.warning("Default vehicle category bootstrap skipped: %s", exc)
+            logger.warning("Default marketplace & vehicle category bootstrap skipped: %s", exc)
         watchdog_task = asyncio.create_task(_ride_expiry_watchdog_loop())
     yield
     if watchdog_task is not None:

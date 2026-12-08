@@ -95,9 +95,23 @@ class Settings(BaseSettings):
     OTP_RATE_LIMIT_PER_HOUR: int = 5
     RIDE_EXPIRY_SWEEP_SECONDS: int = 15
 
-    # File uploads
+    # File uploads & Media Storage (Local disk or optional Supabase Storage)
     MAX_FILE_SIZE_MB: int = 10
     UPLOAD_DIR: str = "uploads"
+    MEDIA_STORAGE_BACKEND: Literal["auto", "local", "supabase"] = "auto"
+    SUPABASE_URL: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SUPABASE_RENTAL_MEDIA_BUCKET: str = "reisen-rental-media"
+    SUPABASE_PROVIDER_DOCS_BUCKET: str = "reisen-provider-docs"
+
+    # Optional SMTP Email Delivery (provider activation links & rental notifications)
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
+    SMTP_USE_TLS: bool = True
+    FRONTEND_PUBLIC_URL: str = "https://reisen.youthempowerment.in"
 
     # CORS
     CORS_ORIGINS: str = "http://localhost:3000"

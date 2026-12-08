@@ -29,7 +29,7 @@ export interface AuthenticatedMe {
   has_password?: boolean;
   has_google?: boolean;
   needs_mobile_number?: boolean;
-  user_type: "passenger" | "captain" | "admin";
+  user_type: "passenger" | "captain" | "car_provider" | "admin";
   is_active: boolean;
   is_verified: boolean;
   roles: Array<{ name: string; city_id?: string | null }>;
@@ -56,6 +56,15 @@ export function useAuthProviders() {
   });
 }
 
+function resolveSafeNextPath(): string | null {
+  if (typeof window === "undefined") return null;
+  const param = new URLSearchParams(window.location.search).get("next");
+  if (param && param.startsWith("/") && !param.startsWith("//")) {
+    return param;
+  }
+  return null;
+}
+
 export function usePasswordRegister(role: "passenger" | "captain" = "passenger") {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -68,7 +77,8 @@ export function usePasswordRegister(role: "passenger" | "captain" = "passenger")
       setTokens(data);
       queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
       toast.success("Account created! Welcome to Reisen.");
-      router.push(role === "captain" ? "/captain/profile" : "/ride");
+      const nextPath = resolveSafeNextPath();
+      router.push(role === "captain" ? "/captain/profile" : nextPath || "/ride");
     },
     onError: (err) => {
       toast.error(
@@ -91,12 +101,19 @@ export function usePasswordLogin(role: "passenger" | "captain" = "passenger") {
       setTokens(data);
       queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
       toast.success("Welcome back to Reisen!");
+      let nextPath: string | null = null;
+      if (typeof window !== "undefined") {
+        const param = new URLSearchParams(window.location.search).get("next");
+        if (param && param.startsWith("/") && !param.startsWith("//")) {
+          nextPath = param;
+        }
+      }
       router.push(
         role === "captain"
           ? data.needs_mobile_number
             ? "/captain/profile"
             : "/captain"
-          : "/ride"
+          : nextPath || "/ride"
       );
     },
     onError: (err) => {
@@ -120,12 +137,13 @@ export function useGoogleAuth(role: "passenger" | "captain" = "passenger") {
       setTokens(data);
       queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
       toast.success("Signed in with Google");
+      const nextPath = resolveSafeNextPath();
       router.push(
         role === "captain"
           ? data.needs_mobile_number
             ? "/captain/profile"
             : "/captain"
-          : "/ride"
+          : nextPath || "/ride"
       );
     },
     onError: (err) => {
@@ -291,6 +309,29 @@ export function useAdminLogin() {
       toast.error(
         "Authentication failed",
         extractApiErrorMessage(err, "Invalid email or password.")
+      );
+    },
+  });
+}
+
+export function useProviderLogin() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const setTokens = useAuthStore((s) => s.setTokens);
+
+  return useMutation({
+    mutationFn: (payload: PasswordLoginPayload) =>
+      apiClient.post<AuthTokens>("/auth/provider/login", payload),
+    onSuccess: (data) => {
+      setTokens(data);
+      queryClient.clear();
+      toast.success("Signed in to Partner Portal");
+      router.push("/provider");
+    },
+    onError: (err) => {
+      toast.error(
+        "Partner Sign In failed",
+        extractApiErrorMessage(err, "Invalid email/mobile or password.")
       );
     },
   });

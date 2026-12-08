@@ -25,6 +25,7 @@ import enum
 class UserType(str, enum.Enum):
     passenger = "passenger"
     captain = "captain"
+    car_provider = "car_provider"
     admin = "admin"
 
 

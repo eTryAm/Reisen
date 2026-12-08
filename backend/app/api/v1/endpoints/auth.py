@@ -33,6 +33,7 @@ from app.core.security import (
 )
 from app.models.captain import Captain
 from app.models.passenger import Passenger
+from app.models.rental import ProviderAccountStatus, RentalProvider
 from app.models.user import Role, User, UserProfile, UserRole, UserType
 from app.schemas.auth import (
     AdminLogin,
@@ -479,6 +480,25 @@ async def _login_with_password(
         )
 
     await _safe_redis_delete(redis, fail_key)
+    if expected_user_type == UserType.car_provider:
+        rp = (
+            await db.execute(
+                select(RentalProvider).where(
+                    RentalProvider.user_id == user.id,
+                    RentalProvider.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if rp is None or rp.status == ProviderAccountStatus.pending_activation.value:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Partner account is pending activation. Open your single-use activation link first.",
+            )
+        if rp.status == ProviderAccountStatus.suspended.value:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=rp.suspension_reason or "Partner account is suspended.",
+            )
     profile = await _ensure_profile_and_role_entities(user, expected_user_type, db)
     return await _issue_token_response(user, db, profile=profile)
 
@@ -610,6 +630,17 @@ async def captain_google_auth(
 ):
     """Sign in or create a captain account using a verified Google ID token."""
     return await _login_or_signup_with_google(payload, UserType.captain, db)
+
+
+@router.post("/provider/login", response_model=TokenResponse)
+async def provider_login(
+    payload: PasswordLoginRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Authenticate an activated Car Rental Partner using registered email/mobile + password."""
+    return await _login_with_password(payload, UserType.car_provider, request, db, redis)
 
 
 @router.post("/passenger/request-otp", response_model=OTPResponse)
