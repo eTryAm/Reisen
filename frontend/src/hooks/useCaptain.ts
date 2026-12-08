@@ -59,13 +59,41 @@ export function useUpsertCaptainVehicle() {
       color: string;
       year: number;
       vehicle_type?: string;
+      vehicle_category_id?: string | null;
+      vehicle_category_slug?: string | null;
     }) => apiClient.post<CaptainVehicle>("/captains/me/vehicle", payload),
-    onSuccess: () => {
+    onSuccess: (veh) => {
       queryClient.invalidateQueries({ queryKey: ["captain", "profile"] });
-      toast.success("Vehicle details saved");
+      if (veh.approval_status === "pending_verification") {
+        toast.info(
+          "Vehicle saved & submitted",
+          "Admin verification is required before activating this category."
+        );
+      } else {
+        toast.success("Vehicle details saved");
+      }
     },
     onError: (err) => {
       toast.error("Failed to save vehicle", extractApiErrorMessage(err));
+    },
+  });
+}
+
+export function useActivateCaptainVehicle() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (vehicleId: string) =>
+      apiClient.post<CaptainDetail>(
+        `/captains/me/vehicles/${vehicleId}/activate`
+      ),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["captain", "profile"], updated);
+      queryClient.invalidateQueries({ queryKey: ["captain", "offers"] });
+      toast.success("Active operating vehicle switched");
+    },
+    onError: (err) => {
+      toast.error("Could not switch vehicle", extractApiErrorMessage(err));
     },
   });
 }

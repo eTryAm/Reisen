@@ -190,13 +190,20 @@ class CityPerformanceResponse(BaseModel):
 
 
 class CityFarePolicyUpdate(BaseModel):
+    vehicle_category_id: Optional[UUID] = None
+    vehicle_category_slug: Optional[str] = None
     name: str = "Standard City Fare"
     base_fare_paise: int = Field(..., ge=0)
     per_km_fare_paise: int = Field(..., ge=0)
+    per_minute_fare_paise: int = Field(0, ge=0)
+    booking_fee_paise: int = Field(0, ge=0)
     minimum_fare_paise: int = Field(..., ge=0)
+    min_distance_km: float = Field(0.0, ge=0)
     waiting_charge_per_min_paise: int = Field(0, ge=0)
     cancellation_charge_paise: int = Field(0, ge=0)
     free_waiting_minutes: int = Field(3, ge=0)
+    rounding_unit_paise: int = Field(1, ge=1, le=5000)
+    surge_multiplier: float = Field(1.0, ge=1.0, le=5.0)
 
 
 class CityCommissionPolicyUpdate(BaseModel):

@@ -159,6 +159,16 @@ async def _ensure_schema_migrated_on_boot() -> None:
                     "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'captains' AND column_name = 'kyc_declaration_accepted')"
                     " AND "
                     "to_regclass('public.weekly_commission_dispatches') IS NOT NULL"
+                    " AND "
+                    "to_regclass('public.vehicle_categories') IS NOT NULL"
+                    " AND "
+                    "to_regclass('public.vehicle_category_availability') IS NOT NULL"
+                    " AND "
+                    "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'fare_configurations' AND column_name = 'vehicle_category_id')"
+                    " AND "
+                    "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'ride_requests' AND column_name = 'vehicle_category_id')"
+                    " AND "
+                    "EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'vehicles' AND column_name = 'vehicle_category_id')"
                     ")"
                 )
             )
@@ -254,6 +264,14 @@ async def lifespan(app: FastAPI):
     if settings.ENVIRONMENT != "testing":
         await _ensure_schema_migrated_on_boot()
         await _ensure_default_launch_cities_if_empty()
+        try:
+            from app.services.vehicle_category_service import ensure_default_vehicle_categories
+
+            async with AsyncSessionLocal() as db:
+                await ensure_default_vehicle_categories(db, seed_default_fares=True)
+                await db.commit()
+        except Exception as exc:
+            logger.warning("Default vehicle category bootstrap skipped: %s", exc)
         watchdog_task = asyncio.create_task(_ride_expiry_watchdog_loop())
     yield
     if watchdog_task is not None:

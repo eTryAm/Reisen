@@ -157,6 +157,20 @@ class Vehicle(Base, UUIDMixin, TimestampMixin):
     color: Mapped[str] = mapped_column(String(50), nullable=False)
     year: Mapped[int] = mapped_column(Integer, nullable=False)
     vehicle_type: Mapped[str] = mapped_column(String(50), default="motorcycle", nullable=False)
+    vehicle_category_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("vehicle_categories.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    approval_status: Mapped[str] = mapped_column(
+        String(30), default="pending_verification", server_default="pending_verification", nullable=False, index=True
+    )
+    rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    approved_by: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     # Relationships

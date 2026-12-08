@@ -21,18 +21,26 @@ from app.core.rbac import get_accessible_city_ids, require_admin, require_permis
 from app.core.redis import get_redis
 from app.core.security import hash_password
 from app.models.audit import AdminActionType, AdminActivityLog
-from app.models.captain import Captain, CaptainDocument, CaptainStatus, DocumentStatus
+from app.models.captain import Captain, CaptainDocument, CaptainStatus, DocumentStatus, Vehicle
 from app.models.city import City, ServiceZone
 from app.models.financial import CashCollection
 from app.models.passenger import Passenger
 from app.models.promotion import DiscountType, Promotion
 from app.models.ride import CancelledBy, Ride, RideRequest, RideRequestStatus, RideStatusHistory
 from app.models.user import Role, User, UserProfile, UserType
-from app.schemas.captain import AdminCaptainResponse, CaptainDocumentResponse, CaptainRejectRequest, CaptainResponse, DocumentReviewRequest
+from app.models.vehicle_category import VehicleCategory, resolve_category_slug_from_vehicle_type
+from app.schemas.captain import (
+    AdminCaptainResponse,
+    CaptainDocumentResponse,
+    CaptainRejectRequest,
+    CaptainResponse,
+    DocumentReviewRequest,
+    VehicleReviewRequest,
+)
 from app.schemas.city import CityCreate, CityDetailResponse
 from app.schemas.passenger import PassengerResponse
 from app.schemas.site_settings import AdminSiteSettingsResponse, AdminSiteSettingsUpdate
-from app.services.audit_service import record_admin_action
+from app.services.audit_service import record_admin_action, record_audit_log
 from app.services.city_service import (
     build_city_detail,
     create_city_with_defaults,
@@ -235,12 +243,13 @@ async def admin_dashboard_stats(
 @router.get("/rides/live")
 async def admin_live_rides(
     city_id: Optional[UUID] = Query(None),
+    vehicle_category_slug: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
     current_user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """List live / active ride requests and rides, scoped to accessible cities."""
+    """List live / active ride requests and rides, scoped to accessible cities & optional vehicle category."""
     await expire_stale_searching_requests(db)
     accessible = await get_accessible_city_ids(current_user.id, db)
     if city_id is not None:
@@ -257,6 +266,9 @@ async def admin_live_rides(
         RideRequestStatus.in_progress,
     ]
     filters = [RideRequest.status.in_(live_statuses)]
+    if vehicle_category_slug and vehicle_category_slug.strip().lower() != "all":
+        norm_cat = resolve_category_slug_from_vehicle_type(vehicle_category_slug)
+        filters.append(func.coalesce(RideRequest.vehicle_category_slug, "bike") == norm_cat)
     if scoped_cities is not None:
         if not scoped_cities:
             return {"items": [], "total": 0, "page": page, "size": size, "pages": 0}
@@ -266,9 +278,10 @@ async def admin_live_rides(
     offset = (page - 1) * size
     rows = (
         await db.execute(
-            select(RideRequest, Ride, City)
+            select(RideRequest, Ride, City, VehicleCategory)
             .outerjoin(Ride, Ride.request_id == RideRequest.id)
             .outerjoin(City, City.id == RideRequest.city_id)
+            .outerjoin(VehicleCategory, VehicleCategory.id == RideRequest.vehicle_category_id)
             .where(*filters)
             .order_by(RideRequest.created_at.desc())
             .offset(offset)
@@ -289,8 +302,8 @@ async def admin_live_rides(
     }
 
     items = []
-    passenger_ids = {req.passenger_id for req, _, _ in rows}
-    captain_ids = {ride.captain_id for _, ride, _ in rows if ride and ride.captain_id}
+    passenger_ids = {req.passenger_id for req, _, _, _ in rows}
+    captain_ids = {ride.captain_id for _, ride, _, _ in rows if ride and ride.captain_id}
 
     passenger_names: dict[UUID, str] = {}
     if passenger_ids:
@@ -318,8 +331,16 @@ async def admin_live_rides(
         for cid, fname, mobile in c_rows:
             captain_names[cid] = fname or mobile or "Captain"
 
-    for req, ride, city in rows:
+    for req, ride, city, cat in rows:
         raw_status = req.status.value if hasattr(req.status, "value") else str(req.status)
+        snap = req.fare_breakdown_snapshot or {}
+        cat_slug = getattr(req, "vehicle_category_slug", None) or (cat.slug if cat else None) or "bike"
+        cat_name = (
+            cat.display_name
+            if cat
+            else snap.get("vehicle_category_name")
+            or ("E-Rickshaw" if cat_slug == "e_rickshaw" else cat_slug.replace("_", "-").title())
+        )
         items.append(
             {
                 "id": str(ride.id if ride else req.id),
@@ -329,6 +350,8 @@ async def admin_live_rides(
                 "captain_id": str(ride.captain_id) if ride else None,
                 "captain_name": captain_names.get(ride.captain_id) if ride and ride.captain_id else None,
                 "city_name": city.name if city else None,
+                "vehicle_category_slug": cat_slug,
+                "vehicle_category_name": cat_name,
                 "pickup_address": req.pickup_address or f"{req.pickup_latitude:.4f}, {req.pickup_longitude:.4f}",
                 "destination_address": req.destination_address
                 or f"{req.destination_latitude:.4f}, {req.destination_longitude:.4f}",
@@ -339,6 +362,160 @@ async def admin_live_rides(
                 "status": status_map.get(raw_status, raw_status.upper()),
                 "distance_km": req.estimated_distance_km,
                 "duration_minutes": req.estimated_duration_minutes,
+                "assigned_at": ride.assigned_at.isoformat() if ride and ride.assigned_at else None,
+                "ride_started_at": ride.ride_started_at.isoformat() if ride and ride.ride_started_at else None,
+                "final_fare_paise": (ride.final_fare_paise if ride and ride.final_fare_paise is not None else req.estimated_fare_paise) or 0,
+                "created_at": req.created_at.isoformat(),
+            }
+        )
+
+    return {
+        "items": items,
+        "total": int(total),
+        "page": page,
+        "size": size,
+        "pages": math.ceil(total / size) if total > 0 else 0,
+    }
+
+
+@router.get("/rides")
+async def admin_list_all_rides(
+    city_id: Optional[UUID] = Query(None),
+    vehicle_category_slug: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    size: int = Query(20, ge=1, le=100),
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """List all rides (live + completed + cancelled) filtered by city, status, and vehicle category."""
+    accessible = await get_accessible_city_ids(current_user.id, db)
+    if city_id is not None:
+        await verify_city_read_access(current_user.id, city_id, db)
+        scoped_cities: Optional[set[UUID]] = {city_id}
+    else:
+        scoped_cities = accessible
+
+    filters = []
+    if vehicle_category_slug and vehicle_category_slug.strip().lower() != "all":
+        norm_cat = resolve_category_slug_from_vehicle_type(vehicle_category_slug)
+        filters.append(func.coalesce(RideRequest.vehicle_category_slug, "bike") == norm_cat)
+    if status_filter and status_filter.strip().lower() != "all":
+        sf = status_filter.strip().lower()
+        if sf == "active":
+            filters.append(
+                RideRequest.status.in_(
+                    [
+                        RideRequestStatus.pending,
+                        RideRequestStatus.searching,
+                        RideRequestStatus.assigned,
+                        RideRequestStatus.captain_arrived,
+                        RideRequestStatus.in_progress,
+                    ]
+                )
+            )
+        elif sf == "completed":
+            filters.append(RideRequest.status == RideRequestStatus.completed)
+        elif sf == "cancelled":
+            filters.append(
+                RideRequest.status.in_(
+                    [RideRequestStatus.cancelled, RideRequestStatus.expired, RideRequestStatus.no_captain_found]
+                )
+            )
+
+    if scoped_cities is not None:
+        if not scoped_cities:
+            return {"items": [], "total": 0, "page": page, "size": size, "pages": 0}
+        filters.append(RideRequest.city_id.in_(scoped_cities))
+
+    total = (await db.execute(select(func.count(RideRequest.id)).where(*filters))).scalar() or 0
+    offset = (page - 1) * size
+    rows = (
+        await db.execute(
+            select(RideRequest, Ride, City, VehicleCategory)
+            .outerjoin(Ride, Ride.request_id == RideRequest.id)
+            .outerjoin(City, City.id == RideRequest.city_id)
+            .outerjoin(VehicleCategory, VehicleCategory.id == RideRequest.vehicle_category_id)
+            .where(*filters)
+            .order_by(RideRequest.created_at.desc())
+            .offset(offset)
+            .limit(size)
+        )
+    ).all()
+
+    passenger_ids = {req.passenger_id for req, _, _, _ in rows}
+    captain_ids = {ride.captain_id for _, ride, _, _ in rows if ride and ride.captain_id}
+
+    passenger_names: dict[UUID, str] = {}
+    if passenger_ids:
+        p_rows = (
+            await db.execute(
+                select(Passenger.id, UserProfile.full_name, User.mobile_number)
+                .join(User, User.id == Passenger.user_id)
+                .outerjoin(UserProfile, UserProfile.user_id == User.id)
+                .where(Passenger.id.in_(passenger_ids))
+            )
+        ).all()
+        for pid, fname, mobile in p_rows:
+            passenger_names[pid] = fname or mobile or "Passenger"
+
+    captain_names: dict[UUID, str] = {}
+    if captain_ids:
+        c_rows = (
+            await db.execute(
+                select(Captain.id, UserProfile.full_name, User.mobile_number)
+                .join(User, User.id == Captain.user_id)
+                .outerjoin(UserProfile, UserProfile.user_id == User.id)
+                .where(Captain.id.in_(captain_ids))
+            )
+        ).all()
+        for cid, fname, mobile in c_rows:
+            captain_names[cid] = fname or mobile or "Captain"
+
+    status_map = {
+        RideRequestStatus.pending.value: "REQUESTED",
+        RideRequestStatus.searching.value: "SEARCHING_CAPTAIN",
+        RideRequestStatus.assigned.value: "CAPTAIN_ASSIGNED",
+        RideRequestStatus.captain_arrived.value: "CAPTAIN_ARRIVED",
+        RideRequestStatus.in_progress.value: "IN_PROGRESS",
+        RideRequestStatus.completed.value: "COMPLETED",
+        RideRequestStatus.cancelled.value: "CANCELLED_BY_ADMIN",
+        RideRequestStatus.expired.value: "EXPIRED",
+        RideRequestStatus.no_captain_found.value: "NO_CAPTAIN_AVAILABLE",
+    }
+
+    items = []
+    for req, ride, city, cat in rows:
+        raw_status = req.status.value if hasattr(req.status, "value") else str(req.status)
+        snap = req.fare_breakdown_snapshot or {}
+        cat_slug = getattr(req, "vehicle_category_slug", None) or (cat.slug if cat else None) or "bike"
+        cat_name = (
+            cat.display_name
+            if cat
+            else snap.get("vehicle_category_name")
+            or ("E-Rickshaw" if cat_slug == "e_rickshaw" else cat_slug.replace("_", "-").title())
+        )
+        items.append(
+            {
+                "id": str(ride.id if ride else req.id),
+                "request_id": str(req.id),
+                "passenger_id": str(req.passenger_id),
+                "passenger_name": passenger_names.get(req.passenger_id),
+                "captain_id": str(ride.captain_id) if ride else None,
+                "captain_name": captain_names.get(ride.captain_id) if ride and ride.captain_id else None,
+                "city_name": city.name if city else None,
+                "vehicle_category_slug": cat_slug,
+                "vehicle_category_name": cat_name,
+                "pickup_address": req.pickup_address or f"{req.pickup_latitude:.4f}, {req.pickup_longitude:.4f}",
+                "destination_address": req.destination_address
+                or f"{req.destination_latitude:.4f}, {req.destination_longitude:.4f}",
+                "pickup_latitude": req.pickup_latitude,
+                "pickup_longitude": req.pickup_longitude,
+                "destination_latitude": req.destination_latitude,
+                "destination_longitude": req.destination_longitude,
+                "status": status_map.get(raw_status, raw_status.upper()),
+                "distance_km": (ride.actual_distance_km if ride and ride.actual_distance_km is not None else req.estimated_distance_km),
+                "duration_minutes": (ride.actual_duration_minutes if ride and ride.actual_duration_minutes is not None else req.estimated_duration_minutes),
                 "assigned_at": ride.assigned_at.isoformat() if ride and ride.assigned_at else None,
                 "ride_started_at": ride.ride_started_at.isoformat() if ride and ride.ride_started_at else None,
                 "final_fare_paise": (ride.final_fare_paise if ride and ride.final_fare_paise is not None else req.estimated_fare_paise) or 0,
@@ -707,6 +884,25 @@ async def approve_captain(
         doc.reviewed_by = current_user.id
         doc.reviewed_at = now_utc
 
+    # Auto-approve any pending vehicles on initial/repeat captain approval
+    cap_vehicles = (
+        await db.execute(
+            select(Vehicle)
+            .where(Vehicle.captain_id == captain.id)
+            .order_by(Vehicle.is_active.desc(), Vehicle.created_at.desc())
+        )
+    ).scalars().all()
+    for v in cap_vehicles:
+        if getattr(v, "approval_status", "pending_verification") == "pending_verification":
+            v.approval_status = "approved"
+            v.rejection_reason = None
+            v.approved_by = current_user.id
+            v.approved_at = now_utc
+    if cap_vehicles and not any(v.is_active and v.approval_status == "approved" for v in cap_vehicles):
+        first_approved = next((v for v in cap_vehicles if v.approval_status == "approved"), None)
+        if first_approved:
+            first_approved.is_active = True
+
     return await _finalize_captain_status_change(
         db,
         captain=captain,
@@ -718,6 +914,106 @@ async def approve_captain(
         notif_body="Congratulations! Your Reisen Captain account has been approved. You can now go online and accept rides.",
         ip_address=request.client.host if request.client else None,
     )
+
+
+@router.post("/captains/{captain_id}/vehicles/{vehicle_id}/review", response_model=AdminCaptainResponse)
+async def review_captain_vehicle(
+    captain_id: UUID,
+    vehicle_id: UUID,
+    payload: VehicleReviewRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("captain.approve")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Approve or reject a specific captain vehicle / category addition."""
+    captain = (await db.execute(select(Captain).where(Captain.id == captain_id))).scalar_one_or_none()
+    if not captain:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Captain not found")
+    if captain.city_id is not None:
+        await verify_city_access(current_user.id, captain.city_id, "captain.approve", db)
+
+    if payload.status not in ("approved", "rejected"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Status must be approved or rejected")
+    if payload.status == "rejected" and not (payload.rejection_reason or "").strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Rejection reason is required")
+
+    vehicles = (
+        await db.execute(select(Vehicle).where(Vehicle.captain_id == captain.id))
+    ).scalars().all()
+    vehicle = next((v for v in vehicles if v.id == vehicle_id), None)
+    if not vehicle:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vehicle not found")
+
+    now_utc = datetime.now(timezone.utc)
+    old_status = getattr(vehicle, "approval_status", "pending_verification")
+    vehicle.approval_status = payload.status
+    if payload.status == "approved":
+        vehicle.rejection_reason = None
+        vehicle.approved_by = current_user.id
+        vehicle.approved_at = now_utc
+        if not any(v.is_active for v in vehicles):
+            vehicle.is_active = True
+    else:
+        vehicle.rejection_reason = payload.rejection_reason.strip() if payload.rejection_reason else None
+        vehicle.is_active = False
+
+    await record_audit_log(
+        db,
+        user_id=current_user.id,
+        action=f"captain_vehicle_{payload.status}",
+        resource_type="vehicle",
+        resource_id=str(vehicle.id),
+        old_value={"approval_status": old_status},
+        new_value={"approval_status": vehicle.approval_status, "rejection_reason": vehicle.rejection_reason},
+        ip_address=request.client.host if request.client else None,
+    )
+    await record_admin_action(
+        db,
+        admin_user_id=current_user.id,
+        action_type=AdminActionType.captain_approve if payload.status == "approved" else AdminActionType.captain_reject,
+        description=f"{payload.status.title()} vehicle {vehicle.registration_number} for captain {captain.id}",
+        affected_entity_type="vehicle",
+        affected_entity_id=vehicle.id,
+        city_id=captain.city_id,
+        ip_address=request.client.host if request.client else None,
+    )
+
+    cap_status = captain.status.value if hasattr(captain.status, "value") else str(captain.status)
+    notif = await create_and_push_notification(
+        db,
+        user_id=captain.user_id,
+        subject=f"Vehicle {vehicle.registration_number} {payload.status.title()}",
+        body=(
+            f"Your vehicle {vehicle.registration_number} has been approved and can now be activated on your profile."
+            if payload.status == "approved"
+            else f"Your vehicle {vehicle.registration_number} was rejected: {vehicle.rejection_reason}"
+        ),
+        metadata={"captain_id": str(captain.id), "vehicle_id": str(vehicle.id), "status": payload.status},
+        commit=False,
+        push_ws=False,
+    )
+    detail = await build_captain_detail(captain, db, include_admin_fields=True)
+    await db.commit()
+
+    await ws_manager.send_to_user(
+        captain.user_id,
+        {"type": "captain_status_updated", "captain_id": str(captain.id), "status": cap_status},
+    )
+    await ws_manager.send_to_user(
+        captain.user_id,
+        {
+            "type": "notification",
+            "id": str(notif.id),
+            "subject": notif.subject,
+            "body": notif.body,
+            "channel": notif.channel.value,
+            "created_at": notif.created_at.isoformat(),
+        },
+    )
+    await ws_manager.broadcast_to_admins(
+        {"type": "admin_captain_update", "captain_id": str(captain.id), "status": cap_status}
+    )
+    return detail
 
 
 @router.post("/captains/{captain_id}/reject", response_model=AdminCaptainResponse)

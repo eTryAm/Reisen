@@ -26,11 +26,14 @@ import {
 import { Input } from "@/components/ui/Input";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { PhoneInput } from "@/components/shared/PhoneInput";
+import { VehicleIllustration } from "@/components/shared/VehicleIllustration";
 import { extractApiErrorMessage } from "@/hooks/useGeography";
 import { useLogout } from "@/hooks/useAuth";
 import { AccountSecurityCard } from "@/components/auth/AccountSecurityCard";
 import { useActiveCities } from "@/hooks/usePassenger";
+import { usePublicVehicleCategories } from "@/hooks/useVehicleCategories";
 import {
+  useActivateCaptainVehicle,
   useCaptainDocuments,
   useCaptainProfile,
   useUpdateCaptainProfile,
@@ -54,12 +57,16 @@ export default function CaptainProfilePage() {
   const citiesQuery = useActiveCities();
   const updateProfile = useUpdateCaptainProfile();
   const upsertVehicle = useUpsertCaptainVehicle();
+  const activateVehicle = useActivateCaptainVehicle();
 
   const [fullName, setFullName] = React.useState("");
   const [mobile, setMobile] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [cityId, setCityId] = React.useState("");
 
+  const categoriesQuery = usePublicVehicleCategories(cityId || null);
+
+  const [selectedCatSlug, setSelectedCatSlug] = React.useState("bike");
   const [regNumber, setRegNumber] = React.useState("");
   const [make, setMake] = React.useState("");
   const [model, setModel] = React.useState("");
@@ -76,8 +83,9 @@ export default function CaptainProfilePage() {
     setEmail(p.email || "");
     setCityId(p.city_id || "");
 
-    const v = p.vehicles?.[0];
+    const v = p.vehicles?.find((item) => item.is_active) ?? p.vehicles?.[0];
     if (v) {
+      setSelectedCatSlug(v.vehicle_category_slug || "bike");
       setRegNumber(v.registration_number || "");
       setMake(v.make || "");
       setModel(v.model || "");
@@ -197,13 +205,19 @@ export default function CaptainProfilePage() {
       });
 
       if (bikeInputsComplete) {
+        const chosenCat = (categoriesQuery.data ?? []).find(
+          (c) => c.slug === selectedCatSlug
+        );
         await upsertVehicle.mutateAsync({
           registration_number: regNumber.trim().toUpperCase(),
           make: make.trim(),
           model: model.trim(),
           color: color.trim(),
           year: Number(year) || 2023,
-          vehicle_type: "motorcycle",
+          vehicle_category_id: chosenCat?.id ?? null,
+          vehicle_category_slug: selectedCatSlug,
+          vehicle_type:
+            selectedCatSlug === "bike" ? "motorcycle" : selectedCatSlug,
         });
       }
     } finally {
@@ -446,31 +460,220 @@ export default function CaptainProfilePage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Bike className="h-5 w-5 text-brand-500" />
-              Step 2: Two-Wheeler Details
+              Step 2: Vehicle Category &amp; Details
             </CardTitle>
             <CardDescription>
-              Bike or scooter details shown to passengers when you accept a ride.
+              Select your ride category (Bike, E-Rickshaw, etc.) and register your
+              vehicle details. Only ride requests matching your active approved
+              category will be dispatched to you.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            {/* Registered Vehicles Switcher */}
+            {(profile.vehicles?.length ?? 0) > 0 && (
+              <div className="space-y-2 rounded-xl border border-surface-border bg-surface-secondary/50 p-3.5">
+                <p className="text-xs font-bold uppercase tracking-wider text-text-secondary">
+                  Your Registered Vehicles
+                </p>
+                <div className="space-y-2">
+                  {profile.vehicles.map((veh) => {
+                    const appStatus = veh.approval_status || "approved";
+                    return (
+                      <div
+                        key={veh.id}
+                        className={cn(
+                          "flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-3",
+                          veh.is_active
+                            ? "border-brand-400 shadow-sm"
+                            : "border-surface-border"
+                        )}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <VehicleIllustration
+                            iconKey={veh.vehicle_category_slug || "bike"}
+                            className="h-8 w-10"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-sm font-bold text-text-primary">
+                                {veh.year} {veh.make} {veh.model}
+                              </span>
+                              <Badge variant="brand">
+                                {veh.vehicle_category_name || "Bike"}
+                              </Badge>
+                              {veh.is_active && (
+                                <Badge variant="success">Active</Badge>
+                              )}
+                              {appStatus === "pending_verification" && (
+                                <Badge variant="warning">Pending Approval</Badge>
+                              )}
+                              {appStatus === "rejected" && (
+                                <Badge variant="error">Rejected</Badge>
+                              )}
+                            </div>
+                            <p className="text-xs text-text-secondary">
+                              Plate:{" "}
+                              <span className="font-mono font-semibold">
+                                {veh.registration_number}
+                              </span>{" "}
+                              • {veh.color}
+                            </p>
+                            {veh.rejection_reason && (
+                              <p className="mt-0.5 text-[11px] text-status-error">
+                                Reason: {veh.rejection_reason}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {!veh.is_active && appStatus === "approved" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              isLoading={activateVehicle.isPending}
+                              onClick={() => activateVehicle.mutate(veh.id)}
+                            >
+                              Switch to This
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setSelectedCatSlug(
+                                veh.vehicle_category_slug || "bike"
+                              );
+                              setRegNumber(veh.registration_number);
+                              setMake(veh.make);
+                              setModel(veh.model);
+                              setColor(veh.color);
+                              setYear(String(veh.year));
+                            }}
+                          >
+                            Edit
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Category Selection */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="block text-sm font-medium text-text-primary">
+                  Vehicle Category
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegNumber("");
+                    setMake("");
+                    setModel("");
+                    setColor("");
+                    setYear("2024");
+                  }}
+                  className="text-xs font-semibold text-brand-600 hover:underline"
+                >
+                  + Add New Vehicle
+                </button>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                {(categoriesQuery.data && categoriesQuery.data.length > 0
+                  ? categoriesQuery.data
+                  : [
+                      {
+                        id: "bike",
+                        slug: "bike",
+                        display_name: "Bike",
+                        icon_key: "bike",
+                        tagline: "Two-wheeler rides",
+                        is_active: true,
+                        is_coming_soon: false,
+                        is_bookable: true,
+                      },
+                      {
+                        id: "e_rickshaw",
+                        slug: "e_rickshaw",
+                        display_name: "E-Rickshaw",
+                        icon_key: "e_rickshaw",
+                        tagline: "Electric 3-wheeler",
+                        is_active: true,
+                        is_coming_soon: false,
+                        is_bookable: true,
+                      },
+                    ]
+                ).map((cat) => {
+                  const disabled = cat.is_coming_soon || !cat.is_active;
+                  const active = selectedCatSlug === cat.slug && !disabled;
+                  return (
+                    <button
+                      key={cat.slug}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => {
+                        if (!disabled) setSelectedCatSlug(cat.slug);
+                      }}
+                      className={cn(
+                        "flex items-center gap-2.5 rounded-xl border p-3 text-left transition-all",
+                        active
+                          ? "border-2 border-brand-500 bg-brand-50/40 shadow-sm"
+                          : disabled
+                          ? "cursor-not-allowed border-surface-border/70 bg-slate-50 opacity-65"
+                          : "border-surface-border bg-white hover:border-brand-300"
+                      )}
+                    >
+                      <VehicleIllustration
+                        iconKey={cat.icon_key}
+                        className="h-8 w-10"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-text-primary">
+                          {cat.display_name}
+                        </p>
+                        <p className="truncate text-[10px] text-text-muted">
+                          {cat.is_coming_soon
+                            ? "Coming Soon"
+                            : cat.tagline || "Active"}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-2">
               <Input
                 label="Registration Number"
-                placeholder="DL-05-AB-4829"
+                placeholder={
+                  selectedCatSlug === "e_rickshaw"
+                    ? "DL-1E-RT-2041"
+                    : "DL-05-AB-4829"
+                }
                 value={regNumber}
                 onChange={(e) => setRegNumber(e.target.value.toUpperCase())}
                 required
               />
               <Input
                 label="Make"
-                placeholder="Honda"
+                placeholder={
+                  selectedCatSlug === "e_rickshaw" ? "Mahindra" : "Honda"
+                }
                 value={make}
                 onChange={(e) => setMake(e.target.value)}
                 required
               />
               <Input
                 label="Model"
-                placeholder="Activa 6G"
+                placeholder={
+                  selectedCatSlug === "e_rickshaw" ? "Treo Yaari" : "Activa 6G"
+                }
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
                 required
@@ -501,7 +704,7 @@ export default function CaptainProfilePage() {
                   savingAll || updateProfile.isPending || upsertVehicle.isPending
                 }
               >
-                Save Profile, City &amp; Bike
+                Save Profile, City &amp; Vehicle
               </Button>
             </div>
           </CardContent>

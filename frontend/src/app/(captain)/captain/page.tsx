@@ -32,6 +32,7 @@ import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { Modal } from "@/components/ui/Modal";
 import { CaptainStatusIndicator } from "@/components/shared/CaptainStatusIndicator";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { VehicleIllustration } from "@/components/shared/VehicleIllustration";
 import { extractApiErrorMessage } from "@/hooks/useGeography";
 import { CaptainNavigationMap } from "@/components/maps/CaptainNavigationMap";
 import {
@@ -132,7 +133,9 @@ function OfferCard({
       <CardHeader className="flex flex-row items-center justify-between pb-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="brand">Incoming Ride Offer</Badge>
+            <Badge variant="brand">
+              {offer.vehicle_category_name || "Bike"} Offer
+            </Badge>
             {offer.city_name && (
               <Badge variant="default">{offer.city_name}</Badge>
             )}
@@ -853,6 +856,28 @@ export default function CaptainDashboardPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {(() => {
+              const activeVeh =
+                profile?.vehicles?.find((v) => v.is_active) ??
+                profile?.vehicles?.[0];
+              if (!activeVeh) return null;
+              return (
+                <Link
+                  href="/captain/profile#step-vehicle"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-surface-border bg-surface-secondary px-2.5 py-1 text-xs font-semibold text-text-primary hover:border-brand-300"
+                  title="Manage or switch active vehicle category"
+                >
+                  <VehicleIllustration
+                    iconKey={activeVeh.vehicle_category_slug || "bike"}
+                    className="h-4 w-5"
+                  />
+                  <span>{activeVeh.vehicle_category_name || "Bike"}</span>
+                  <span className="font-mono text-[10px] text-text-muted">
+                    {activeVeh.registration_number}
+                  </span>
+                </Link>
+              );
+            })()}
             {profile?.city_name && (
               <Badge variant="brand">{profile.city_name}</Badge>
             )}
@@ -1085,9 +1110,14 @@ export default function CaptainDashboardPage() {
                 <User className="h-5 w-5" />
               </div>
               <div>
-                <CardTitle className="text-lg">
-                  Passenger: {activeRide.passenger_masked_name}
-                </CardTitle>
+                <div className="flex flex-wrap items-center gap-2">
+                  <CardTitle className="text-lg">
+                    Passenger: {activeRide.passenger_masked_name}
+                  </CardTitle>
+                  <Badge variant="brand">
+                    {activeRide.vehicle_category_name || "Bike"}
+                  </Badge>
+                </div>
                 <p className="flex items-center gap-2 text-xs text-text-secondary">
                   {activeRide.passenger_rating != null && (
                     <span className="inline-flex items-center gap-1 font-medium text-amber-600">
@@ -1390,8 +1420,8 @@ export default function CaptainDashboardPage() {
                 : isOnline
                 ? `Listening for live ride requests in ${
                     profile?.city_name || "your city"
-                  }. New offers will appear automatically.`
-                : "Toggle your duty switch above to go online and start receiving bike ride requests."}
+                  }. New offers matching your active vehicle category will appear automatically.`
+                : "Toggle your duty switch above to go online and start receiving ride requests."}
             </p>
             {!isApproved && profile && (
               <div className="mt-4 flex flex-wrap justify-center gap-2.5">

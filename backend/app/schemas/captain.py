@@ -32,6 +32,13 @@ class VehicleUpsertRequest(BaseModel):
     color: str = Field(..., min_length=1, max_length=50)
     year: int = Field(..., ge=1990, le=2035)
     vehicle_type: str = "motorcycle"
+    vehicle_category_id: Optional[UUID] = None
+    vehicle_category_slug: Optional[str] = None
+
+
+class VehicleReviewRequest(BaseModel):
+    status: str  # "approved" | "rejected"
+    rejection_reason: Optional[str] = None
 
 
 class AvailabilityUpdate(BaseModel):
@@ -105,6 +112,12 @@ class VehicleResponse(BaseModel):
     color: str
     year: int
     vehicle_type: str
+    vehicle_category_id: Optional[UUID] = None
+    vehicle_category_slug: Optional[str] = None
+    vehicle_category_name: Optional[str] = None
+    approval_status: str = "approved"
+    rejection_reason: Optional[str] = None
+    approved_at: Optional[datetime] = None
     is_active: bool
 
 
@@ -152,6 +165,9 @@ class AdminCaptainResponse(CaptainDetailResponse):
 class CaptainOfferResponse(BaseModel):
     request_id: UUID
     city_name: Optional[str] = None
+    vehicle_category_id: Optional[UUID] = None
+    vehicle_category_slug: str = "bike"
+    vehicle_category_name: str = "Bike"
     pickup_zone_name: Optional[str] = None
     destination_zone_name: Optional[str] = None
     passenger_masked_name: str
@@ -176,6 +192,9 @@ class CaptainActiveRideResponse(BaseModel):
     request_id: UUID
     status: str
     city_name: Optional[str] = None
+    vehicle_category_id: Optional[UUID] = None
+    vehicle_category_slug: str = "bike"
+    vehicle_category_name: str = "Bike"
     pickup_zone_name: Optional[str] = None
     destination_zone_name: Optional[str] = None
     passenger_masked_name: str

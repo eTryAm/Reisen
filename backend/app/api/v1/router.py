@@ -2,7 +2,7 @@
 from fastapi import APIRouter
 from app.api.v1.endpoints import (
     auth, passengers, captains, admin, cities, zones,
-    rides, fare, financial, support, notifications, maps, locations, site_settings, ws
+    rides, fare, financial, support, notifications, maps, locations, site_settings, vehicle_categories, ws
 )
 
 api_router = APIRouter()
@@ -15,6 +15,7 @@ api_router.include_router(cities.router, prefix="/cities", tags=["Cities"])
 api_router.include_router(zones.router, prefix="/zones", tags=["Zones"])
 api_router.include_router(rides.router, prefix="/rides", tags=["Rides"])
 api_router.include_router(fare.router, prefix="/fare", tags=["Fare"])
+api_router.include_router(vehicle_categories.router, prefix="/vehicle-categories", tags=["Vehicle Categories"])
 api_router.include_router(financial.router, prefix="/financial", tags=["Financial"])
 api_router.include_router(support.router, prefix="/support", tags=["Support"])
 api_router.include_router(notifications.router, prefix="/notifications", tags=["Notifications"])

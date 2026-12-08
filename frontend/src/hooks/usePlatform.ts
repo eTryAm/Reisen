@@ -265,10 +265,15 @@ export function useUnblockPassenger() {
 // Fare & Commission Configurations (M7)
 // ============================================================================
 
-export function useFareConfigurations() {
+export function useFareConfigurations(vehicleCategorySlug?: string) {
   return useQuery({
-    queryKey: ["admin", "fare-configurations"],
-    queryFn: () => apiClient.get<FareConfiguration[]>("/fare/configurations"),
+    queryKey: ["admin", "fare-configurations", vehicleCategorySlug || "all"],
+    queryFn: () =>
+      apiClient.get<FareConfiguration[]>("/fare/configurations", {
+        ...(vehicleCategorySlug && vehicleCategorySlug !== "all"
+          ? { vehicle_category_slug: vehicleCategorySlug }
+          : {}),
+      }),
     retry: 1,
   });
 }
@@ -280,19 +285,29 @@ export function useCreateFareConfiguration() {
     mutationFn: (payload: {
       city_id?: string | null;
       zone_id?: string | null;
+      vehicle_category_id?: string | null;
+      vehicle_category_slug?: string | null;
       name: string;
       base_fare_paise: number;
       per_km_fare_paise: number;
+      per_minute_fare_paise?: number;
+      booking_fee_paise?: number;
       minimum_fare_paise: number;
+      min_distance_km?: number;
       waiting_charge_per_min_paise: number;
       cancellation_charge_paise: number;
       free_waiting_minutes: number;
+      rounding_unit_paise?: number;
+      surge_multiplier?: number;
       effective_from: string;
       effective_until?: string | null;
     }) => apiClient.post<FareConfiguration>("/fare/configurations", payload),
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["admin", "fare-configurations"],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["vehicle-categories"],
       });
       toast.success("Fare configuration created");
     },
@@ -323,6 +338,9 @@ export function useUpdateFareConfiguration() {
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["admin", "fare-configurations"],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["vehicle-categories"],
       });
       toast.success("Fare configuration updated");
     },

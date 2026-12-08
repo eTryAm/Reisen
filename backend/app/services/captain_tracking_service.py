@@ -257,6 +257,7 @@ class CaptainTrackingService:
         radius_km: float,
         db: AsyncSession,
         redis: Any = None,
+        vehicle_category_slug: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         lat_f, lng_f = _validate_coordinates(lat, lng)
         settings = get_settings()
@@ -274,8 +275,52 @@ class CaptainTrackingService:
             )
         ).scalars().all()
 
+        from app.models.captain import Vehicle
+        from app.models.vehicle_category import resolve_category_slug_from_vehicle_type
+        from app.services.vehicle_category_service import (
+            compute_captain_eligible_category_slugs,
+            get_all_vehicle_categories,
+        )
+
+        captain_ids = [c.id for c in rows]
+        vehicles_by_cap: dict[UUID, list[Vehicle]] = {cid: [] for cid in captain_ids}
+        if captain_ids:
+            v_rows = (
+                await db.execute(
+                    select(Vehicle)
+                    .where(Vehicle.captain_id.in_(captain_ids))
+                    .order_by(Vehicle.is_active.desc(), Vehicle.created_at.desc())
+                )
+            ).scalars().all()
+            for v in v_rows:
+                vehicles_by_cap.setdefault(v.captain_id, []).append(v)
+
+        all_cats = await get_all_vehicle_categories(db, auto_seed_if_empty=True)
+        cats_by_id = {c.id: c for c in all_cats}
+        cats_by_slug = {c.slug.lower(): c for c in all_cats}
+        target_slug = (
+            resolve_category_slug_from_vehicle_type(vehicle_category_slug)
+            if vehicle_category_slug and vehicle_category_slug.strip()
+            else None
+        )
+
         nearby: list[dict[str, Any]] = []
         for cap in rows:
+            eligible_slugs = await compute_captain_eligible_category_slugs(
+                db,
+                cap,
+                vehicles=vehicles_by_cap.get(cap.id, []),
+                categories_by_id=cats_by_id,
+                categories_by_slug=cats_by_slug,
+            )
+            if not eligible_slugs:
+                continue
+            if target_slug is not None and target_slug not in eligible_slugs:
+                continue
+
+            primary_slug = target_slug if target_slug in eligible_slugs else next(iter(eligible_slugs))
+            primary_cat = cats_by_slug.get(primary_slug)
+
             c_lat = cap.current_latitude
             c_lng = cap.current_longitude
             updated_at = _as_utc(cap.location_updated_at)
@@ -312,6 +357,8 @@ class CaptainTrackingService:
                         "distance_km": round(dist, 2),
                         "updated_at": updated_at.isoformat() if updated_at else None,
                         "is_stale": False,
+                        "vehicle_category_slug": primary_slug,
+                        "vehicle_category_name": primary_cat.display_name if primary_cat else primary_slug.title(),
                     }
                 )
 

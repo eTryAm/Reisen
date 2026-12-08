@@ -22,6 +22,7 @@ from app.models.ride import (
     RideStatusHistory,
 )
 from app.models.user import User, UserProfile
+from app.models.vehicle_category import VehicleCategory, resolve_category_slug_from_vehicle_type
 from app.schemas.ride import (
     PaginatedRideHistoryResponse,
     RideCaptainSummary,
@@ -88,7 +89,7 @@ def normalize_ride_status(req: RideRequest, ride: Optional[Ride] = None) -> str:
 
 
 async def _build_ride_captain_summary(
-    db: AsyncSession, captain_id: UUID
+    db: AsyncSession, captain_id: UUID, preferred_category_slug: Optional[str] = None
 ) -> Optional[RideCaptainSummary]:
     row = (
         await db.execute(
@@ -101,14 +102,34 @@ async def _build_ride_captain_summary(
     if not row:
         return None
     captain, user, profile = row
-    vehicle = (
+    vehicles = (
         await db.execute(
             select(Vehicle)
-            .where(Vehicle.captain_id == captain.id, Vehicle.is_active.is_(True))
-            .order_by(Vehicle.created_at.desc())
-            .limit(1)
+            .where(Vehicle.captain_id == captain.id)
+            .order_by(Vehicle.is_active.desc(), Vehicle.created_at.desc())
         )
-    ).scalar_one_or_none()
+    ).scalars().all()
+    vehicle = next((v for v in vehicles if v.is_active), None) or (vehicles[0] if vehicles else None)
+    if preferred_category_slug and vehicles:
+        for candidate in vehicles:
+            c_slug = resolve_category_slug_from_vehicle_type(candidate.vehicle_type)
+            if c_slug == preferred_category_slug and candidate.is_active:
+                vehicle = candidate
+                break
+
+    cat_slug = resolve_category_slug_from_vehicle_type(vehicle.vehicle_type) if vehicle else (preferred_category_slug or "bike")
+    cat_obj = None
+    if vehicle and getattr(vehicle, "vehicle_category_id", None):
+        cat_obj = (
+            await db.execute(select(VehicleCategory).where(VehicleCategory.id == vehicle.vehicle_category_id))
+        ).scalar_one_or_none()
+    if cat_obj is None:
+        cat_obj = (
+            await db.execute(select(VehicleCategory).where(VehicleCategory.slug == cat_slug))
+        ).scalar_one_or_none()
+    cat_name = cat_obj.display_name if cat_obj else (
+        "E-Rickshaw" if cat_slug == "e_rickshaw" else cat_slug.replace("_", "-").title()
+    )
 
     settings = get_settings()
     now_utc = datetime.now(timezone.utc)
@@ -134,6 +155,8 @@ async def _build_ride_captain_summary(
         vehicle_make=vehicle.make if vehicle else None,
         vehicle_model=vehicle.model if vehicle else None,
         vehicle_color=vehicle.color if vehicle else None,
+        vehicle_category_slug=cat_slug,
+        vehicle_category_name=cat_name,
     )
 
 
@@ -164,6 +187,18 @@ async def serialize_ride_request(
         ).scalar_one_or_none()
 
     snap = req.fare_breakdown_snapshot or {}
+    req_cat_slug = getattr(req, "vehicle_category_slug", None) or snap.get("vehicle_category_slug") or "bike"
+    req_cat_name = snap.get("vehicle_category_name") or (
+        "E-Rickshaw" if req_cat_slug == "e_rickshaw" else req_cat_slug.replace("_", "-").title()
+    )
+    if getattr(req, "vehicle_category_id", None) and not snap.get("vehicle_category_name"):
+        cat_row = (
+            await db.execute(select(VehicleCategory).where(VehicleCategory.id == req.vehicle_category_id))
+        ).scalar_one_or_none()
+        if cat_row:
+            req_cat_slug = cat_row.slug
+            req_cat_name = cat_row.display_name
+
     coords = route_coordinates or snap.get("route_coordinates")
     status_str = normalize_ride_status(req, ride)
 
@@ -177,7 +212,7 @@ async def serialize_ride_request(
 
     captain_summary = None
     if ride is not None:
-        captain_summary = await _build_ride_captain_summary(db, ride.captain_id)
+        captain_summary = await _build_ride_captain_summary(db, ride.captain_id, preferred_category_slug=req_cat_slug)
 
     return RideRequestResponse(
         id=req.id,
@@ -185,6 +220,9 @@ async def serialize_ride_request(
         passenger_id=req.passenger_id,
         city_id=req.city_id,
         city_name=city_name,
+        vehicle_category_id=getattr(req, "vehicle_category_id", None),
+        vehicle_category_slug=req_cat_slug,
+        vehicle_category_name=req_cat_name,
         pickup_zone_id=req.pickup_zone_id,
         pickup_zone_name=pickup_zone_name,
         destination_zone_id=req.destination_zone_id,
@@ -254,6 +292,10 @@ async def get_passenger_ride_history(
     items: list[RideHistoryItemResponse] = []
     for req, ride, city_name, pz_name, dz_name in rows:
         snap = req.fare_breakdown_snapshot or {}
+        req_cat_slug = getattr(req, "vehicle_category_slug", None) or snap.get("vehicle_category_slug") or "bike"
+        req_cat_name = snap.get("vehicle_category_name") or (
+            "E-Rickshaw" if req_cat_slug == "e_rickshaw" else req_cat_slug.replace("_", "-").title()
+        )
         cancel_reason = ride.cancel_reason if ride else snap.get("cancel_reason")
         cancelled_at = ride.cancelled_at if ride else None
         if cancelled_at is None and snap.get("cancelled_at"):
@@ -265,6 +307,8 @@ async def get_passenger_ride_history(
                 ride_id=ride.id if ride else None,
                 status=normalize_ride_status(req, ride),
                 city_name=city_name,
+                vehicle_category_slug=req_cat_slug,
+                vehicle_category_name=req_cat_name,
                 pickup_zone_name=pz_name,
                 destination_zone_name=dz_name,
                 pickup_address=req.pickup_address,

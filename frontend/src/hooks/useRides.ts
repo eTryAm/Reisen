@@ -5,6 +5,7 @@ import { apiClient } from "@/lib/api-client";
 import { extractApiErrorMessage } from "@/hooks/useGeography";
 import {
   ActiveRideRequest,
+  MultiCategoryRideEstimatesResponse,
   PaginatedResponse,
   PassengerRideItem,
   Ride,
@@ -19,6 +20,8 @@ export interface FareEstimatePayload {
   destination_latitude: number;
   destination_longitude: number;
   promo_code?: string | null;
+  vehicle_category_id?: string | null;
+  vehicle_category?: string | null;
 }
 
 export interface CreateRidePayload {
@@ -29,12 +32,24 @@ export interface CreateRidePayload {
   destination_longitude: number;
   destination_address: string;
   promo_code?: string | null;
+  vehicle_category_id?: string | null;
+  vehicle_category?: string | null;
 }
 
 export function useFareEstimate() {
   return useMutation({
     mutationFn: (payload: FareEstimatePayload) =>
       apiClient.post<RideEstimate>("/rides/estimate", payload),
+  });
+}
+
+export function useMultiCategoryEstimates() {
+  return useMutation({
+    mutationFn: (payload: FareEstimatePayload) =>
+      apiClient.post<MultiCategoryRideEstimatesResponse>(
+        "/rides/estimates",
+        payload
+      ),
   });
 }
 

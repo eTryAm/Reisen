@@ -60,10 +60,16 @@ function createCurrentUserIcon() {
   });
 }
 
-function createNearbyBikeIcon() {
+function createNearbyBikeIcon(categorySlug?: string | null) {
+  const norm = (categorySlug || "bike").toLowerCase();
+  const isErick = norm === "e_rickshaw";
+  const isAuto = norm === "auto";
+  const emoji = isErick || isAuto ? "🛺" : "🛵";
+  const bg = isErick ? "#065f46" : isAuto ? "#92400e" : "#0f172a";
+  const color = isErick ? "#6ee7b7" : isAuto ? "#fde68a" : "#fb923c";
   return L.divIcon({
     className: "reisen-nearby-bike",
-    html: `<div style="transform:translate(-50%,-50%);width:26px;height:26px;border-radius:9999px;background:#0f172a;color:#fb923c;border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:13px;box-shadow:0 2px 6px rgba(0,0,0,0.3);">🛵</div>`,
+    html: `<div style="transform:translate(-50%,-50%);width:28px;height:28px;border-radius:9999px;background:${bg};color:${color};border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:14px;box-shadow:0 2px 6px rgba(0,0,0,0.3);">${emoji}</div>`,
     iconSize: [0, 0],
     iconAnchor: [0, 0],
   });
@@ -280,9 +286,11 @@ export default function PassengerRideMapInner({
 
     nearbyCaptains.forEach((cap) => {
       const m = L.marker([cap.latitude, cap.longitude], {
-        icon: createNearbyBikeIcon(),
+        icon: createNearbyBikeIcon(cap.vehicle_category_slug),
       });
-      m.bindTooltip(`Available Captain (${cap.distance_km.toFixed(1)} km away)`);
+      m.bindTooltip(
+        `Available ${cap.vehicle_category_name || "Bike"} Captain (${cap.distance_km.toFixed(1)} km away)`
+      );
       m.addTo(nearbyLayer);
     });
   }, [nearbyCaptains, captainLocation]);

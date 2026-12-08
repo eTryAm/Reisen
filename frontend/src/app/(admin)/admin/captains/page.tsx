@@ -31,8 +31,10 @@ import {
   useApproveCaptain,
   useRejectCaptain,
   useReviewCaptainDocument,
+  useReviewCaptainVehicle,
   useSuspendCaptain,
 } from "@/hooks/useAdmin";
+import { VehicleIllustration } from "@/components/shared/VehicleIllustration";
 import { toast } from "@/components/ui/Toast";
 import { apiClient } from "@/lib/api-client";
 import { formatINR } from "@/lib/utils";
@@ -84,6 +86,7 @@ export default function AdminCaptainsPage() {
   const rejectCaptain = useRejectCaptain();
   const suspendCaptain = useSuspendCaptain();
   const reviewDoc = useReviewCaptainDocument();
+  const reviewVehicle = useReviewCaptainVehicle();
 
   const [approveTarget, setApproveTarget] = React.useState<Captain | null>(
     null
@@ -348,9 +351,14 @@ export default function AdminCaptainsPage() {
                           </p>
                         )}
                         {cap.vehicles?.[0]?.registration_number && (
-                          <p className="font-mono text-xs text-text-muted">
-                            {cap.vehicles[0].registration_number}
-                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-xs text-text-muted">
+                              {cap.vehicles[0].registration_number}
+                            </span>
+                            <Badge variant="brand">
+                              {cap.vehicles[0].vehicle_category_name || "Bike"}
+                            </Badge>
+                          </div>
                         )}
                       </td>
                       <td className="px-5 py-4 text-text-secondary">
@@ -685,24 +693,97 @@ export default function AdminCaptainsPage() {
                   {formatINR(viewTarget.outstanding_dues_paise ?? 0)}
                 </span>
               </p>
-              <div className="sm:col-span-2 border-t border-surface-border/70 pt-2">
-                <span className="text-text-secondary">Two-Wheeler Vehicle:</span>{" "}
-                {viewTarget.vehicles?.[0] ? (
-                  <span className="font-semibold">
-                    {viewTarget.vehicles[0].year} {viewTarget.vehicles[0].make}{" "}
-                    {viewTarget.vehicles[0].model} ({viewTarget.vehicles[0].color} •{" "}
-                    <span className="capitalize">
-                      {viewTarget.vehicles[0].vehicle_type}
-                    </span>
-                    ) —{" "}
-                    <span className="font-mono">
-                      {viewTarget.vehicles[0].registration_number}
-                    </span>
-                  </span>
+              <div className="sm:col-span-2 border-t border-surface-border/70 pt-3 space-y-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-text-secondary">
+                  Registered Vehicles &amp; Categories ({viewTarget.vehicles?.length ?? 0})
+                </p>
+                {(viewTarget.vehicles?.length ?? 0) > 0 ? (
+                  <div className="space-y-2">
+                    {viewTarget.vehicles!.map((veh) => {
+                      const appStatus = veh.approval_status || "approved";
+                      return (
+                        <div
+                          key={veh.id}
+                          className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-surface-border bg-surface-primary p-3 text-xs"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <VehicleIllustration
+                              iconKey={veh.vehicle_category_slug || "bike"}
+                              className="h-7 w-9"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-text-primary">
+                                  {veh.year} {veh.make} {veh.model} ({veh.color})
+                                </span>
+                                <Badge variant="brand">
+                                  {veh.vehicle_category_name || "Bike"}
+                                </Badge>
+                                {veh.is_active && (
+                                  <Badge variant="info">Operating</Badge>
+                                )}
+                                <Badge
+                                  variant={
+                                    appStatus === "approved"
+                                      ? "success"
+                                      : appStatus === "rejected"
+                                      ? "error"
+                                      : "warning"
+                                  }
+                                >
+                                  {appStatus.replace("_", " ")}
+                                </Badge>
+                              </div>
+                              <p className="font-mono text-text-secondary">
+                                {veh.registration_number}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {appStatus !== "approved" && (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                isLoading={reviewVehicle.isPending}
+                                onClick={() =>
+                                  reviewVehicle.mutate({
+                                    captainId: viewTarget.id,
+                                    vehicleId: veh.id,
+                                    status: "approved",
+                                  })
+                                }
+                              >
+                                Approve Vehicle
+                              </Button>
+                            )}
+                            {appStatus !== "rejected" && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                isLoading={reviewVehicle.isPending}
+                                onClick={() =>
+                                  reviewVehicle.mutate({
+                                    captainId: viewTarget.id,
+                                    vehicleId: veh.id,
+                                    status: "rejected",
+                                    rejection_reason:
+                                      "Vehicle details/category did not match submitted verification",
+                                  })
+                                }
+                              >
+                                Reject
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 ) : (
-                  <span className="font-semibold text-status-error">
-                    Not registered yet
-                  </span>
+                  <p className="font-semibold text-status-error">
+                    No vehicle registered yet
+                  </p>
                 )}
               </div>
             </div>

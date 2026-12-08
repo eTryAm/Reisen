@@ -487,23 +487,42 @@ export function useUpdateCitySettings() {
   });
 }
 
-export function useCityPricing(cityId?: string | null) {
+export function useCityPricing(
+  cityId?: string | null,
+  vehicleCategorySlug?: string | null
+) {
   return useQuery({
-    queryKey: ["admin", "city", cityId, "pricing"],
-    queryFn: () => apiClient.get<CityPricing>(`/cities/${cityId}/pricing`),
+    queryKey: [
+      "admin",
+      "city",
+      cityId,
+      "pricing",
+      vehicleCategorySlug || "all",
+    ],
+    queryFn: () =>
+      apiClient.get<CityPricing>(`/cities/${cityId}/pricing`, {
+        ...(vehicleCategorySlug ? { vehicle_category_slug: vehicleCategorySlug } : {}),
+      }),
     enabled: !!cityId,
     retry: 1,
   });
 }
 
 export interface FarePolicyPayload {
+  vehicle_category_id?: string | null;
+  vehicle_category_slug?: string | null;
   name: string;
   base_fare_paise: number;
   per_km_fare_paise: number;
+  per_minute_fare_paise?: number;
+  booking_fee_paise?: number;
   minimum_fare_paise: number;
+  min_distance_km?: number;
   waiting_charge_per_min_paise: number;
   cancellation_charge_paise: number;
   free_waiting_minutes: number;
+  rounding_unit_paise?: number;
+  surge_multiplier?: number;
 }
 
 export function useUpdateCityFarePolicy() {

@@ -45,6 +45,7 @@ from app.models.ride import (
     RideStatusHistory,
 )
 from app.models.user import User, UserProfile
+from app.models.vehicle_category import VehicleCategory, resolve_category_slug_from_vehicle_type
 from app.schemas.captain import (
     AdminCaptainResponse,
     CaptainActiveRideResponse,
@@ -62,6 +63,11 @@ from app.services.fare_service import (
     calculate_fare,
 )
 from app.services.ride_query_service import normalize_ride_status, serialize_ride_request
+from app.services.vehicle_category_service import (
+    check_category_area_availability,
+    compute_captain_eligible_category_slugs,
+    get_all_vehicle_categories,
+)
 from app.websockets.manager import ws_manager
 
 PLATFORM_LEDGER_ENTITY_ID = UUID("aa000000-0000-4000-8000-000000000001")
@@ -134,17 +140,52 @@ async def get_online_captain_user_ids_in_city(
     db: AsyncSession,
     city_id: Optional[UUID],
     exclude_captain_id: Optional[UUID] = None,
+    vehicle_category_slug: Optional[str] = None,
 ) -> list[UUID]:
     if city_id is None:
         return []
-    stmt = select(Captain.user_id).where(
+    stmt = select(Captain).where(
         Captain.city_id == city_id,
         Captain.status == CaptainStatus.approved,
         Captain.is_online.is_(True),
     )
     if exclude_captain_id is not None:
         stmt = stmt.where(Captain.id != exclude_captain_id)
-    return list((await db.execute(stmt)).scalars().all())
+    captains = list((await db.execute(stmt)).scalars().all())
+    if not captains:
+        return []
+    if not vehicle_category_slug:
+        return [c.user_id for c in captains]
+
+    target_slug = resolve_category_slug_from_vehicle_type(vehicle_category_slug)
+    cap_ids = [c.id for c in captains]
+    v_rows = (
+        await db.execute(
+            select(Vehicle)
+            .where(Vehicle.captain_id.in_(cap_ids))
+            .order_by(Vehicle.is_active.desc(), Vehicle.created_at.desc())
+        )
+    ).scalars().all()
+    v_map: dict[UUID, list[Vehicle]] = {cid: [] for cid in cap_ids}
+    for v in v_rows:
+        v_map.setdefault(v.captain_id, []).append(v)
+
+    all_cats = await get_all_vehicle_categories(db, auto_seed_if_empty=True)
+    cats_by_id = {c.id: c for c in all_cats}
+    cats_by_slug = {c.slug.lower(): c for c in all_cats}
+
+    matched_user_ids: list[UUID] = []
+    for cap in captains:
+        eligible = await compute_captain_eligible_category_slugs(
+            db,
+            cap,
+            vehicles=v_map.get(cap.id, []),
+            categories_by_id=cats_by_id,
+            categories_by_slug=cats_by_slug,
+        )
+        if target_slug in eligible:
+            matched_user_ids.append(cap.user_id)
+    return matched_user_ids
 
 
 async def build_captain_detail(
@@ -208,6 +249,19 @@ async def build_captain_detail(
         has_aadhaar and captain.kyc_declaration_accepted and (has_dl or has_no_dl_declaration)
     )
 
+    all_cats = await get_all_vehicle_categories(db, auto_seed_if_empty=True)
+    cats_by_id = {c.id: c for c in all_cats}
+    cats_by_slug = {c.slug.lower(): c for c in all_cats}
+    serialized_vehicles: list[VehicleResponse] = []
+    for v in vehicles:
+        cat = cats_by_id.get(v.vehicle_category_id) if v.vehicle_category_id else None
+        if cat is None:
+            cat = cats_by_slug.get(resolve_category_slug_from_vehicle_type(v.vehicle_type))
+        v_resp = VehicleResponse.model_validate(v)
+        v_resp.vehicle_category_slug = cat.slug if cat else resolve_category_slug_from_vehicle_type(v.vehicle_type)
+        v_resp.vehicle_category_name = cat.display_name if cat else (v_resp.vehicle_category_slug or "Bike").replace("_", "-").title()
+        serialized_vehicles.append(v_resp)
+
     base_kwargs = dict(
         id=captain.id,
         user_id=captain.user_id,
@@ -236,7 +290,7 @@ async def build_captain_detail(
         kyc_declaration_ip=captain.kyc_declaration_ip,
         kyc_complete=kyc_complete,
         documents=[CaptainDocumentResponse.model_validate(d) for d in docs],
-        vehicles=[VehicleResponse.model_validate(v) for v in vehicles],
+        vehicles=serialized_vehicles,
         created_at=captain.created_at,
     )
 
@@ -305,11 +359,26 @@ async def _serialize_captain_active_ride(
     else:
         earning_paise = max(0, fare_for_calc - comm_paise)
 
+    req_cat_slug = getattr(req, "vehicle_category_slug", None) or snap.get("vehicle_category_slug") or "bike"
+    req_cat_name = snap.get("vehicle_category_name") or (
+        "E-Rickshaw" if req_cat_slug == "e_rickshaw" else req_cat_slug.replace("_", "-").title()
+    )
+    if req.vehicle_category_id:
+        cat_row = (
+            await db.execute(select(VehicleCategory).where(VehicleCategory.id == req.vehicle_category_id))
+        ).scalar_one_or_none()
+        if cat_row:
+            req_cat_slug = cat_row.slug
+            req_cat_name = cat_row.display_name
+
     return CaptainActiveRideResponse(
         ride_id=ride.id,
         request_id=req.id,
         status=normalize_ride_status(req, ride),
         city_name=city_name,
+        vehicle_category_id=req.vehicle_category_id,
+        vehicle_category_slug=req_cat_slug,
+        vehicle_category_name=req_cat_name,
         pickup_zone_name=pz_name,
         destination_zone_name=dz_name,
         passenger_masked_name=p_name,
@@ -347,6 +416,18 @@ async def get_open_offers_for_captain(
     if not captain.is_online or captain.city_id is None or not captain.is_available:
         return []
 
+    all_cats = await get_all_vehicle_categories(db, auto_seed_if_empty=True)
+    cats_by_id = {c.id: c for c in all_cats}
+    cats_by_slug = {c.slug.lower(): c for c in all_cats}
+    eligible_slugs = await compute_captain_eligible_category_slugs(
+        db,
+        captain,
+        categories_by_id=cats_by_id,
+        categories_by_slug=cats_by_slug,
+    )
+    if not eligible_slugs:
+        return []
+
     now_utc = datetime.now(timezone.utc)
     PickupZone = aliased(ServiceZone)
     DestZone = aliased(ServiceZone)
@@ -375,6 +456,7 @@ async def get_open_offers_for_captain(
             .where(
                 RideRequest.city_id == captain.city_id,
                 RideRequest.status == RideRequestStatus.searching,
+                func.coalesce(RideRequest.vehicle_category_slug, "bike").in_(eligible_slugs),
             )
             .order_by(RideRequest.created_at.desc())
         )
@@ -394,11 +476,16 @@ async def get_open_offers_for_captain(
         est_comm = compute_commission_paise(est_fare, rate_pct, min_comm)
         est_earning = max(0, est_fare - est_comm)
         snap = req.fare_breakdown_snapshot or {}
+        req_slug = (getattr(req, "vehicle_category_slug", None) or snap.get("vehicle_category_slug") or "bike").lower()
+        cat_obj = cats_by_id.get(req.vehicle_category_id) if req.vehicle_category_id else cats_by_slug.get(req_slug)
 
         offers.append(
             CaptainOfferResponse(
                 request_id=req.id,
                 city_name=city_name,
+                vehicle_category_id=req.vehicle_category_id or (cat_obj.id if cat_obj else None),
+                vehicle_category_slug=cat_obj.slug if cat_obj else req_slug,
+                vehicle_category_name=cat_obj.display_name if cat_obj else (snap.get("vehicle_category_name") or req_slug.replace("_", "-").title()),
                 pickup_zone_name=pz_name,
                 destination_zone_name=dz_name,
                 passenger_masked_name=_mask_passenger_name(p_full_name),
@@ -575,6 +662,15 @@ async def accept_ride_offer(
         if captain.city_id is None or req.city_id != captain.city_id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Ride request is in another city")
 
+        req_slug = (getattr(req, "vehicle_category_slug", None) or "bike").lower()
+        eligible_slugs = await compute_captain_eligible_category_slugs(db, captain)
+        if req_slug not in eligible_slugs:
+            cat_label = "E-Rickshaw" if req_slug == "e_rickshaw" else req_slug.replace("_", "-").title()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Your approved active vehicle is not eligible for {cat_label} rides.",
+            )
+
         now_utc = datetime.now(timezone.utc)
         exp = _as_utc(req.expires_at)
         if exp is not None and exp <= now_utc:
@@ -658,7 +754,10 @@ async def accept_ride_offer(
 
         captain_view = await _serialize_captain_active_ride(db, req, ride)
         other_captains = await get_online_captain_user_ids_in_city(
-            db, captain.city_id, exclude_captain_id=captain.id
+            db,
+            captain.city_id,
+            exclude_captain_id=captain.id,
+            vehicle_category_slug=req_slug,
         )
         await db.commit()
 
@@ -899,23 +998,43 @@ async def complete_ride(
             waiting_minutes = round((started - arr).total_seconds() / 60.0, 2)
 
     snap = req.fare_breakdown_snapshot or {}
+    req_cat_slug = getattr(req, "vehicle_category_slug", None) or snap.get("vehicle_category_slug") or "bike"
+    req_cat_name = snap.get("vehicle_category_name") or (
+        "E-Rickshaw" if req_cat_slug == "e_rickshaw" else req_cat_slug.replace("_", "-").title()
+    )
+
     base_fare = int(snap.get("base_fare_paise", SYSTEM_DEFAULT_BASE_FARE_PAISE))
     min_fare = int(snap.get("minimum_fare_paise", SYSTEM_DEFAULT_MINIMUM_FARE_PAISE))
+    per_min = int(snap.get("per_minute_fare_paise", 0))
+    booking_fee = int(snap.get("booking_fee_paise", 0))
+    min_dist_km = float(snap.get("min_distance_km", 0.0) or 0.0)
     wait_per_min = int(snap.get("waiting_charge_per_min_paise", SYSTEM_DEFAULT_WAITING_CHARGE_PER_MIN_PAISE))
     free_wait = int(snap.get("free_waiting_minutes", SYSTEM_DEFAULT_FREE_WAITING_MINUTES))
+    rounding_unit = int(snap.get("rounding_unit_paise", 1) or 1)
+    surge = float(snap.get("surge_multiplier", 1.0) or 1.0)
     promo_discount = int(snap.get("promo_discount_paise", 0))
 
-    per_km = SYSTEM_DEFAULT_PER_KM_FARE_PAISE
-    if req.fare_configuration_id:
+    if snap.get("per_km_fare_paise") is not None:
+        per_km = int(snap["per_km_fare_paise"])
+    elif req.fare_configuration_id:
         cfg = (
             await db.execute(
                 select(FareConfiguration).where(FareConfiguration.id == req.fare_configuration_id)
             )
         ).scalar_one_or_none()
-        if cfg:
-            per_km = cfg.per_km_fare_paise
+        per_km = cfg.per_km_fare_paise if cfg else SYSTEM_DEFAULT_PER_KM_FARE_PAISE
     elif req.estimated_distance_km and req.estimated_distance_km > 0 and snap.get("distance_fare_paise") is not None:
         per_km = round(int(snap["distance_fare_paise"]) / float(req.estimated_distance_km))
+    else:
+        per_km = SYSTEM_DEFAULT_PER_KM_FARE_PAISE
+
+    duration_minutes = req.estimated_duration_minutes or max(1, round(distance_km * 2.5))
+    if ride.ride_started_at:
+        started_utc = _as_utc(ride.ride_started_at)
+        if started_utc and now_utc > started_utc:
+            elapsed_min = round((now_utc - started_utc).total_seconds() / 60.0)
+            if elapsed_min > 0:
+                duration_minutes = elapsed_min
 
     fare_res = calculate_fare(
         distance_km=distance_km,
@@ -926,15 +1045,13 @@ async def complete_ride(
         free_waiting_minutes=free_wait,
         waiting_charge_per_min_paise=wait_per_min,
         promo_discount_paise=promo_discount,
+        duration_minutes=float(duration_minutes),
+        per_minute_fare_paise=per_min,
+        booking_fee_paise=booking_fee,
+        min_distance_km=min_dist_km,
+        rounding_unit_paise=rounding_unit,
+        surge_multiplier=surge,
     )
-
-    duration_minutes = req.estimated_duration_minutes or max(1, round(distance_km * 2.5))
-    if ride.ride_started_at:
-        started_utc = _as_utc(ride.ride_started_at)
-        if started_utc and now_utc > started_utc:
-            elapsed_min = round((now_utc - started_utc).total_seconds() / 60.0)
-            if elapsed_min > 0:
-                duration_minutes = elapsed_min
 
     rate_pct, min_comm = await resolve_city_commission_config(db, req.city_id, now_utc=now_utc)
     commission_paise = compute_commission_paise(fare_res.final_fare_paise, rate_pct, min_comm)
@@ -950,21 +1067,33 @@ async def complete_ride(
         FareBreakdown(
             ride_id=ride.id,
             fare_config_id=req.fare_configuration_id,
+            vehicle_category_id=req.vehicle_category_id,
             base_fare_paise=fare_res.base_fare_paise,
             distance_fare_paise=fare_res.distance_fare_paise,
+            per_minute_fare_paise=fare_res.time_fare_paise,
+            booking_fee_paise=fare_res.booking_fee_paise,
             waiting_fare_paise=fare_res.waiting_fare_paise,
             promo_discount_paise=fare_res.promo_discount_paise,
             final_fare_paise=fare_res.final_fare_paise,
+            surge_multiplier=fare_res.surge_multiplier,
             distance_km=round(distance_km, 2),
             waiting_minutes=waiting_minutes,
-            calculation_version="v1",
+            calculation_version="v2",
             snapshot_config={
-                "name": snap.get("fare_configuration_name", "Standard Bike Fare"),
+                "name": snap.get("fare_configuration_name", f"Standard {req_cat_name} Fare"),
+                "vehicle_category_slug": req_cat_slug,
+                "vehicle_category_name": req_cat_name,
+                "fare_config_version": int(snap.get("fare_config_version", 1)),
                 "base_fare_paise": base_fare,
                 "per_km_fare_paise": per_km,
+                "per_minute_fare_paise": per_min,
+                "booking_fee_paise": booking_fee,
                 "minimum_fare_paise": min_fare,
+                "min_distance_km": min_dist_km,
                 "waiting_charge_per_min_paise": wait_per_min,
                 "free_waiting_minutes": free_wait,
+                "rounding_unit_paise": rounding_unit,
+                "surge_multiplier": surge,
                 "commission_rate_percent": rate_pct,
             },
         )
@@ -1116,12 +1245,19 @@ async def get_captain_rides_paginated(
 
     items = []
     for ride, req, cash in rows:
+        snap = req.fare_breakdown_snapshot or {}
+        cat_slug = getattr(req, "vehicle_category_slug", None) or snap.get("vehicle_category_slug") or "bike"
+        cat_name = snap.get("vehicle_category_name") or (
+            "E-Rickshaw" if cat_slug == "e_rickshaw" else cat_slug.replace("_", "-").title()
+        )
         items.append(
             {
                 "id": str(ride.id),
                 "request_id": str(req.id),
                 "ride_id": str(ride.id),
                 "status": normalize_ride_status(req, ride),
+                "vehicle_category_slug": cat_slug,
+                "vehicle_category_name": cat_name,
                 "pickup_address": req.pickup_address,
                 "destination_address": req.destination_address,
                 "estimated_distance_km": req.estimated_distance_km,

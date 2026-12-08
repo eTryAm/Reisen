@@ -33,6 +33,8 @@ import { Modal } from "@/components/ui/Modal";
 import { FareDisplay } from "@/components/shared/FareDisplay";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { SOSModal } from "@/components/shared/SOSModal";
+import { VehicleIllustration } from "@/components/shared/VehicleIllustration";
+import { VehicleSelector } from "@/components/ride/VehicleSelector";
 import { VerifyMobileOTPForm } from "@/components/auth/VerifyMobileOTPForm";
 import { useCurrentUser } from "@/hooks/useAuth";
 import {
@@ -59,7 +61,7 @@ import {
   useActiveRideRequest,
   useCancelRide,
   useCreateRide,
-  useFareEstimate,
+  useMultiCategoryEstimates,
   useRateRide,
 } from "@/hooks/useRides";
 import { extractApiErrorMessage } from "@/hooks/useGeography";
@@ -77,6 +79,8 @@ import {
 import {
   ActiveRideRequest,
   AutocompletePrediction,
+  MultiCategoryRideEstimatesResponse,
+  RideCategoryEstimateItem,
   RideEstimate,
 } from "@/types";
 import { cn, formatDistance, formatDuration, formatINR } from "@/lib/utils";
@@ -246,17 +250,22 @@ export default function PassengerRidePage() {
   } | null>(null);
   const hasAutoInitPickupRef = React.useRef(false);
 
+  // Promo, multi-vehicle category & estimate state
+  const [selectedCategorySlug, setSelectedCategorySlug] =
+    React.useState<string>("bike");
+  const [promoInput, setPromoInput] = React.useState("");
+  const [appliedPromo, setAppliedPromo] = React.useState<string | null>(null);
+  const [multiEstimate, setMultiEstimate] =
+    React.useState<MultiCategoryRideEstimatesResponse | null>(null);
+  const [estimate, setEstimate] = React.useState<RideEstimate | null>(null);
+  const [routeError, setRouteError] = React.useState<string | null>(null);
+
   const nearbyCaptainsQuery = useNearbyCaptains(
     pickupPoint?.lat,
     pickupPoint?.lng,
-    !activeRide && Boolean(pickupPoint)
+    !activeRide && Boolean(pickupPoint),
+    selectedCategorySlug
   );
-
-  // Promo & estimate state
-  const [promoInput, setPromoInput] = React.useState("");
-  const [appliedPromo, setAppliedPromo] = React.useState<string | null>(null);
-  const [estimate, setEstimate] = React.useState<RideEstimate | null>(null);
-  const [routeError, setRouteError] = React.useState<string | null>(null);
 
   // Cancel, SOS & Rating modals
   const [cancelModalOpen, setCancelModalOpen] = React.useState(false);
@@ -267,7 +276,7 @@ export default function PassengerRidePage() {
   const [ratingScore, setRatingScore] = React.useState(5);
   const [ratingComment, setRatingComment] = React.useState("");
 
-  const fareEstimateMutation = useFareEstimate();
+  const multiEstimateMutation = useMultiCategoryEstimates();
   const createRideMutation = useCreateRide();
   const cancelRideMutation = useCancelRide();
   const rateRideMutation = useRateRide();
@@ -706,11 +715,122 @@ export default function PassengerRidePage() {
     setPickupText(label);
   }, [selectedCity, zonesQuery.data, pickupPoint, activeRide]);
 
-  // Automatically recalculate road-based fare estimate when pickup, destination, or promo changes
-  const { mutateAsync: runEstimate } = fareEstimateMutation;
+  const buildEstimateFromCategory = React.useCallback(
+    (
+      multi: MultiCategoryRideEstimatesResponse,
+      cat?: RideCategoryEstimateItem | null
+    ): RideEstimate => {
+      if (!multi.is_serviceable) {
+        return {
+          is_serviceable: false,
+          route_available: multi.route_available,
+          reason_code: multi.reason_code,
+          validation_message: multi.validation_message,
+          city_id: multi.city_id,
+          city_name: multi.city_name,
+          pickup_zone_id: multi.pickup_zone_id,
+          pickup_zone_name: multi.pickup_zone_name,
+          destination_zone_id: multi.destination_zone_id,
+          destination_zone_name: multi.destination_zone_name,
+          estimated_distance_km: 0,
+          estimated_duration_minutes: 0,
+          currency: multi.currency,
+          base_fare_paise: 0,
+          distance_fare_paise: 0,
+          minimum_fare_paise: 0,
+          minimum_fare_adjustment_paise: 0,
+          waiting_charge_per_min_paise: 0,
+          free_waiting_minutes: 0,
+          cancellation_charge_paise: 0,
+          promo_discount_paise: 0,
+          estimated_fare_paise: 0,
+        };
+      }
+      const chosen =
+        cat ??
+        multi.categories.find((c) => c.is_bookable && !c.is_coming_soon) ??
+        multi.categories[0];
+      return {
+        is_serviceable: Boolean(chosen ? chosen.is_bookable : true),
+        route_available: multi.route_available,
+        fare_type: chosen?.is_bookable ? "estimated" : "unavailable",
+        reason_code:
+          chosen && !chosen.is_bookable
+            ? chosen.availability_reason_code.toUpperCase()
+            : multi.reason_code,
+        validation_message:
+          chosen && !chosen.is_bookable
+            ? chosen.availability_message
+            : multi.validation_message,
+        city_id: multi.city_id,
+        city_name: multi.city_name,
+        pickup_zone_id: multi.pickup_zone_id,
+        pickup_zone_name: multi.pickup_zone_name,
+        destination_zone_id: multi.destination_zone_id,
+        destination_zone_name: multi.destination_zone_name,
+        vehicle_category_id: chosen?.vehicle_category_id,
+        vehicle_category_slug: chosen?.vehicle_category_slug || "bike",
+        vehicle_category_name: chosen?.display_name || "Bike",
+        is_bookable: chosen?.is_bookable ?? true,
+        area_available: chosen?.area_available ?? true,
+        estimated_arrival_minutes: chosen?.estimated_arrival_minutes ?? null,
+        available_captains_count: chosen?.available_captains_count ?? 0,
+        estimated_distance_km:
+          chosen?.estimated_distance_km ?? multi.estimated_distance_km,
+        estimated_duration_minutes:
+          chosen?.estimated_duration_minutes ?? multi.estimated_duration_minutes,
+        distance_meters: multi.distance_meters,
+        duration_seconds: multi.duration_seconds,
+        route_polyline: multi.route_polyline,
+        route_coordinates: multi.route_coordinates,
+        distance_source: multi.distance_source,
+        currency: multi.currency,
+        fare_configuration_id: chosen?.fare_configuration_id,
+        fare_configuration_name: chosen?.fare_configuration_name,
+        pricing_scope: chosen?.pricing_scope,
+        fare_config_version: chosen?.fare_config_version ?? 1,
+        base_fare_paise: chosen?.base_fare_paise ?? 0,
+        distance_fare_paise: chosen?.distance_fare_paise ?? 0,
+        per_minute_fare_paise: chosen?.per_minute_fare_paise ?? 0,
+        time_fare_paise: chosen?.time_fare_paise ?? 0,
+        booking_fee_paise: chosen?.booking_fee_paise ?? 0,
+        minimum_fare_paise: chosen?.minimum_fare_paise ?? 0,
+        minimum_fare_adjustment_paise:
+          chosen?.minimum_fare_adjustment_paise ?? 0,
+        min_distance_km: chosen?.min_distance_km ?? 0,
+        waiting_charge_per_min_paise: chosen?.waiting_charge_per_min_paise ?? 0,
+        free_waiting_minutes: chosen?.free_waiting_minutes ?? 3,
+        cancellation_charge_paise: chosen?.cancellation_charge_paise ?? 0,
+        rounding_unit_paise: chosen?.rounding_unit_paise ?? 1,
+        surge_multiplier: chosen?.surge_multiplier ?? 1,
+        promo_code: chosen?.promo_code ?? null,
+        promo_discount_paise: chosen?.promo_discount_paise ?? 0,
+        promo_error: chosen?.promo_error ?? null,
+        estimated_fare_paise: chosen?.estimated_fare_paise ?? 0,
+      };
+    },
+    []
+  );
+
+  const selectedCategoryItem = React.useMemo(() => {
+    const list = multiEstimate?.categories ?? [];
+    if (!list.length) return null;
+    return (
+      list.find((c) => c.vehicle_category_slug === selectedCategorySlug) ??
+      list.find((c) => c.is_bookable && !c.is_coming_soon) ??
+      list[0]
+    );
+  }, [multiEstimate, selectedCategorySlug]);
+
+  // Automatically recalculate road-based multi-vehicle estimates when pickup, destination, or promo changes
+  const selectedCategorySlugRef = React.useRef(selectedCategorySlug);
+  selectedCategorySlugRef.current = selectedCategorySlug;
+
+  const { mutateAsync: runMultiEstimate } = multiEstimateMutation;
   React.useEffect(() => {
     if (!pickupPoint || !destPoint || activeRide) {
       if (!destPoint) {
+        setMultiEstimate(null);
         setEstimate(null);
         setRouteError(null);
       }
@@ -725,6 +845,7 @@ export default function PassengerRidePage() {
         destPoint.lng
       ) < 50
     ) {
+      setMultiEstimate(null);
       setEstimate(null);
       setRouteError(
         "Pickup and destination locations must be at least 50 meters apart."
@@ -734,7 +855,7 @@ export default function PassengerRidePage() {
 
     let cancelled = false;
     setRouteError(null);
-    runEstimate({
+    runMultiEstimate({
       pickup_latitude: pickupPoint.lat,
       pickup_longitude: pickupPoint.lng,
       destination_latitude: destPoint.lat,
@@ -743,13 +864,29 @@ export default function PassengerRidePage() {
     })
       .then((res) => {
         if (cancelled) return;
-        setEstimate(res);
+        setMultiEstimate(res);
         if (!res.is_serviceable && res.reason_code === "ROUTE_UNAVAILABLE") {
           setRouteError(res.validation_message);
+          setEstimate(null);
+          return;
         }
+        const preferred =
+          res.categories.find(
+            (c) =>
+              c.vehicle_category_slug === selectedCategorySlugRef.current &&
+              c.is_bookable &&
+              !c.is_coming_soon
+          ) ??
+          res.categories.find((c) => c.is_bookable && !c.is_coming_soon) ??
+          res.categories[0];
+        if (preferred) {
+          setSelectedCategorySlug(preferred.vehicle_category_slug);
+        }
+        setEstimate(buildEstimateFromCategory(res, preferred));
       })
       .catch((err) => {
         if (!cancelled) {
+          setMultiEstimate(null);
           setEstimate(null);
           setRouteError(
             extractApiErrorMessage(
@@ -763,7 +900,14 @@ export default function PassengerRidePage() {
     return () => {
       cancelled = true;
     };
-  }, [pickupPoint, destPoint, appliedPromo, activeRide, runEstimate]);
+  }, [
+    pickupPoint,
+    destPoint,
+    appliedPromo,
+    activeRide,
+    runMultiEstimate,
+    buildEstimateFromCategory,
+  ]);
 
   const resolvePredictionCoords = async (
     pred: AutocompletePrediction
@@ -916,6 +1060,7 @@ export default function PassengerRidePage() {
     }
     setDestPoint(null);
     setDestText("");
+    setMultiEstimate(null);
     setEstimate(null);
     setRouteError(null);
   };
@@ -943,6 +1088,7 @@ export default function PassengerRidePage() {
     }
     setDestPoint(null);
     setDestText("");
+    setMultiEstimate(null);
     setEstimate(null);
     setRouteError(null);
   };
@@ -965,8 +1111,22 @@ export default function PassengerRidePage() {
     setAppliedPromo(cleaned || null);
   };
 
+  const handleSelectVehicleCategory = (catItem: RideCategoryEstimateItem) => {
+    if (!catItem.is_bookable || catItem.is_coming_soon) return;
+    setSelectedCategorySlug(catItem.vehicle_category_slug);
+    if (multiEstimate) {
+      setEstimate(buildEstimateFromCategory(multiEstimate, catItem));
+    }
+  };
+
   const submitRideBooking = async () => {
-    if (!pickupPoint || !destPoint || !estimate?.is_serviceable) return;
+    if (
+      !pickupPoint ||
+      !destPoint ||
+      !estimate?.is_serviceable ||
+      estimate.is_bookable === false
+    )
+      return;
     await createRideMutation.mutateAsync({
       pickup_latitude: pickupPoint.lat,
       pickup_longitude: pickupPoint.lng,
@@ -975,11 +1135,25 @@ export default function PassengerRidePage() {
       destination_longitude: destPoint.lng,
       destination_address: destText || destPoint.label || "Destination",
       promo_code: appliedPromo,
+      vehicle_category_id:
+        selectedCategoryItem?.vehicle_category_id ??
+        estimate.vehicle_category_id ??
+        null,
+      vehicle_category:
+        selectedCategoryItem?.vehicle_category_slug ??
+        estimate.vehicle_category_slug ??
+        "bike",
     });
   };
 
   const handleConfirmRide = async () => {
-    if (!pickupPoint || !destPoint || !estimate?.is_serviceable) return;
+    if (
+      !pickupPoint ||
+      !destPoint ||
+      !estimate?.is_serviceable ||
+      estimate.is_bookable === false
+    )
+      return;
     if (meQuery.data && !meQuery.data.mobile_number) {
       setMobilePromptOpen(true);
       return;
@@ -1055,10 +1229,17 @@ export default function PassengerRidePage() {
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-100 text-brand-600">
-                      <Bike className="h-4 w-4" />
+                    <div className="flex h-9 w-11 items-center justify-center rounded-lg bg-brand-50">
+                      <VehicleIllustration
+                        iconKey={activeRide.vehicle_category_slug || "bike"}
+                        className="h-7 w-9"
+                      />
                     </div>
-                    <CardTitle className="text-lg">Active Ride</CardTitle>
+                    <div>
+                      <CardTitle className="text-base sm:text-lg">
+                        Active {activeRide.vehicle_category_name || "Bike"} Ride
+                      </CardTitle>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge variant={wsConnected ? "success" : "default"}>
@@ -1146,7 +1327,9 @@ export default function PassengerRidePage() {
                           {activeRide.city_name ? ` in ${activeRide.city_name}` : ""}...
                         </p>
                         <p className="text-[11px] text-brand-800">
-                          Waiting for a nearby two-wheeler captain to accept.
+                          Waiting for a nearby{" "}
+                          {activeRide.vehicle_category_name || "Bike"} captain to
+                          accept.
                         </p>
                       </div>
                     </div>
@@ -1203,7 +1386,10 @@ export default function PassengerRidePage() {
                             activeRide.captain.vehicle_color,
                           ]
                             .filter(Boolean)
-                            .join(" ") || "Two-Wheeler"}
+                            .join(" ") ||
+                            activeRide.captain.vehicle_category_name ||
+                            activeRide.vehicle_category_name ||
+                            "Vehicle"}
                           {activeRide.captain.vehicle_registration && (
                             <span className="ml-1.5 rounded bg-surface-tertiary px-1.5 py-0.5 font-mono font-bold text-text-primary">
                               {activeRide.captain.vehicle_registration}
@@ -1651,37 +1837,53 @@ export default function PassengerRidePage() {
                 </CardContent>
               </Card>
 
-              {/* Serviceability & Live Fare Estimate Card */}
+              {/* Multi-Vehicle Selector & Live Fare Estimate Card */}
               {pickupPoint && destPoint && (
                 <Card
                   className={cn(
                     "animate-slide-up",
-                    estimate && !estimate.is_serviceable
+                    multiEstimate && !multiEstimate.is_serviceable
                       ? "border-amber-300 bg-amber-50/50"
                       : "border-brand-200 bg-brand-50/20"
                   )}
                 >
                   <CardHeader className="pb-3">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <CardTitle className="flex items-center gap-2 text-base">
                         <Bike className="h-5 w-5 text-brand-500" />
-                        Reisen Bike Estimate
+                        Select Vehicle &amp; Fare
                       </CardTitle>
-                      {estimate?.is_serviceable && (
-                        <span className="text-xs font-medium text-text-secondary">
-                          {formatDistance(estimate.estimated_distance_km)} •{" "}
-                          {formatDuration(estimate.estimated_duration_minutes)}
-                        </span>
+                      {multiEstimate?.is_serviceable && (
+                        <div className="flex items-center gap-1.5">
+                          {multiEstimate.city_name && (
+                            <Badge variant="brand">
+                              {multiEstimate.city_name}
+                            </Badge>
+                          )}
+                          <span className="text-xs font-medium text-text-secondary">
+                            {formatDistance(
+                              estimate?.estimated_distance_km ??
+                                multiEstimate.estimated_distance_km
+                            )}{" "}
+                            •{" "}
+                            {formatDuration(
+                              estimate?.estimated_duration_minutes ??
+                                multiEstimate.estimated_duration_minutes
+                            )}
+                          </span>
+                        </div>
                       )}
                     </div>
                   </CardHeader>
 
                   <CardContent className="space-y-4">
-                    {fareEstimateMutation.isPending && !estimate && !routeError ? (
+                    {multiEstimateMutation.isPending &&
+                    !multiEstimate &&
+                    !routeError ? (
                       <div className="py-4">
                         <LoadingSpinner
                           size="sm"
-                          label="Calculating road route & fare estimate..."
+                          label="Calculating road route & vehicle fares..."
                         />
                       </div>
                     ) : routeError ? (
@@ -1699,10 +1901,10 @@ export default function PassengerRidePage() {
                           Adjust Pickup or Destination to Continue
                         </Button>
                       </div>
-                    ) : estimate && !estimate.is_serviceable ? (
+                    ) : multiEstimate && !multiEstimate.is_serviceable ? (
                       (() => {
                         const msg = getFriendlyCoverageMessage(
-                          estimate,
+                          estimate ?? buildEstimateFromCategory(multiEstimate, null),
                           activeCityNames
                         );
                         return (
@@ -1713,9 +1915,9 @@ export default function PassengerRidePage() {
                                 <p className="font-bold">{msg.title}</p>
                                 <p className="text-amber-900">{msg.subtitle}</p>
                                 {activeCities.length > 0 &&
-                                  (estimate.reason_code ===
+                                  (multiEstimate.reason_code ===
                                     "PICKUP_OUTSIDE_SERVICE_ZONE" ||
-                                    estimate.reason_code ===
+                                    multiEstimate.reason_code ===
                                       "DROPOFF_OUTSIDE_SERVICE_ZONE") && (
                                     <div className="flex flex-wrap gap-2 pt-1">
                                       <button
@@ -1742,43 +1944,20 @@ export default function PassengerRidePage() {
                           </div>
                         );
                       })()
-                    ) : estimate ? (
+                    ) : multiEstimate && estimate ? (
                       <>
-                        {/* Rapido-style Selected Bike Tier Strip */}
-                        <div className="flex items-center justify-between gap-3 rounded-xl border-2 border-brand-500 bg-white p-3.5 shadow-sm">
-                          <div className="flex items-center gap-3">
-                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-2xl">
-                              🛵
-                            </div>
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <p className="text-sm font-bold text-text-primary">
-                                  Reisen Moto
-                                </p>
-                                {estimate.city_name && (
-                                  <Badge variant="brand">
-                                    {estimate.city_name}
-                                  </Badge>
-                                )}
-                              </div>
-                              <p className="text-xs text-text-secondary">
-                                Fastest two-wheeler •{" "}
-                                {formatDistance(estimate.estimated_distance_km)} •{" "}
-                                {formatDuration(estimate.estimated_duration_minutes)}
-                              </p>
-                            </div>
+                        <VehicleSelector
+                          categories={multiEstimate.categories}
+                          selectedSlug={selectedCategorySlug}
+                          onSelect={handleSelectVehicleCategory}
+                        />
+
+                        {estimate.is_bookable === false && (
+                          <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                            <p>{estimate.validation_message}</p>
                           </div>
-                          <div className="text-right">
-                            <p className="text-xl font-extrabold text-brand-600">
-                              {formatINR(estimate.estimated_fare_paise)}
-                            </p>
-                            {estimate.promo_discount_paise > 0 && (
-                              <p className="text-[11px] font-semibold text-status-success">
-                                Saved {formatINR(estimate.promo_discount_paise)}
-                              </p>
-                            )}
-                          </div>
-                        </div>
+                        )}
 
                         <button
                           type="button"
@@ -1801,6 +1980,8 @@ export default function PassengerRidePage() {
                           <FareDisplay
                             baseFarePaise={estimate.base_fare_paise}
                             distanceFarePaise={estimate.distance_fare_paise}
+                            timeFarePaise={estimate.time_fare_paise ?? 0}
+                            bookingFeePaise={estimate.booking_fee_paise ?? 0}
                             minimumFareAdjustmentPaise={
                               estimate.minimum_fare_adjustment_paise
                             }
@@ -1833,7 +2014,7 @@ export default function PassengerRidePage() {
                               type="submit"
                               size="sm"
                               variant="secondary"
-                              isLoading={fareEstimateMutation.isPending}
+                              isLoading={multiEstimateMutation.isPending}
                             >
                               Apply
                             </Button>
@@ -1850,9 +2031,20 @@ export default function PassengerRidePage() {
                           className="w-full"
                           onClick={handleConfirmRide}
                           isLoading={createRideMutation.isPending}
+                          disabled={
+                            !estimate.is_serviceable ||
+                            estimate.is_bookable === false
+                          }
                         >
-                          Book Bike Ride •{" "}
-                          {formatINR(estimate.estimated_fare_paise)}
+                          {estimate.is_bookable === false
+                            ? `${
+                                selectedCategoryItem?.display_name || "Vehicle"
+                              } Unavailable`
+                            : `Book ${
+                                selectedCategoryItem?.display_name ||
+                                estimate.vehicle_category_name ||
+                                "Bike"
+                              } • ${formatINR(estimate.estimated_fare_paise)}`}
                         </Button>
                       </>
                     ) : null}
@@ -1905,7 +2097,7 @@ export default function PassengerRidePage() {
             routeCoordinates={
               activeRide?.route_coordinates ?? estimate?.route_coordinates ?? null
             }
-            routeLoading={fareEstimateMutation.isPending}
+            routeLoading={multiEstimateMutation.isPending}
             routeError={routeError}
             selectMode={activeRide ? null : selectMode}
             onMapSelect={async (lat, lng) => {

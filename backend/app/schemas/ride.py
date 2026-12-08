@@ -13,6 +13,8 @@ class RideEstimateRequest(BaseModel):
     destination_longitude: float = Field(..., ge=-180, le=180)
     city_id: Optional[UUID] = None
     promo_code: Optional[str] = None
+    vehicle_category_id: Optional[UUID] = None
+    vehicle_category: Optional[str] = None
 
 
 class RideEstimateResponse(BaseModel):
@@ -27,6 +29,13 @@ class RideEstimateResponse(BaseModel):
     pickup_zone_name: Optional[str] = None
     destination_zone_id: Optional[UUID] = None
     destination_zone_name: Optional[str] = None
+    vehicle_category_id: Optional[UUID] = None
+    vehicle_category_slug: str = "bike"
+    vehicle_category_name: str = "Bike"
+    is_bookable: bool = True
+    area_available: bool = True
+    estimated_arrival_minutes: Optional[int] = None
+    available_captains_count: int = 0
     estimated_distance_km: float
     estimated_duration_minutes: int
     distance_meters: Optional[int] = None
@@ -39,13 +48,20 @@ class RideEstimateResponse(BaseModel):
     fare_configuration_id: Optional[UUID] = None
     fare_configuration_name: Optional[str] = None
     pricing_scope: Optional[str] = None
+    fare_config_version: int = 1
     base_fare_paise: int = 0
     distance_fare_paise: int = 0
+    per_minute_fare_paise: int = 0
+    time_fare_paise: int = 0
+    booking_fee_paise: int = 0
     minimum_fare_paise: int = 0
     minimum_fare_adjustment_paise: int = 0
+    min_distance_km: float = 0.0
     waiting_charge_per_min_paise: int = 0
     free_waiting_minutes: int = 0
     cancellation_charge_paise: int = 0
+    rounding_unit_paise: int = 1
+    surge_multiplier: float = 1.0
     promo_code: Optional[str] = None
     promo_discount_paise: int = 0
     promo_error: Optional[str] = None
@@ -61,6 +77,8 @@ class RideRequestCreate(BaseModel):
     destination_address: Optional[str] = None
     city_id: Optional[UUID] = None
     promo_code: Optional[str] = None
+    vehicle_category_id: Optional[UUID] = None
+    vehicle_category: Optional[str] = None
 
 
 class RideCancelRequest(BaseModel):
@@ -86,6 +104,8 @@ class RideCaptainSummary(BaseModel):
     vehicle_make: Optional[str] = None
     vehicle_model: Optional[str] = None
     vehicle_color: Optional[str] = None
+    vehicle_category_slug: Optional[str] = None
+    vehicle_category_name: Optional[str] = None
 
 
 class RideRequestResponse(BaseModel):
@@ -96,6 +116,9 @@ class RideRequestResponse(BaseModel):
     passenger_id: UUID
     city_id: Optional[UUID] = None
     city_name: Optional[str] = None
+    vehicle_category_id: Optional[UUID] = None
+    vehicle_category_slug: str = "bike"
+    vehicle_category_name: str = "Bike"
     pickup_zone_id: Optional[UUID] = None
     pickup_zone_name: Optional[str] = None
     destination_zone_id: Optional[UUID] = None
@@ -147,6 +170,8 @@ class RideHistoryItemResponse(BaseModel):
     ride_id: Optional[UUID] = None
     status: str
     city_name: Optional[str] = None
+    vehicle_category_slug: str = "bike"
+    vehicle_category_name: str = "Bike"
     pickup_zone_name: Optional[str] = None
     destination_zone_name: Optional[str] = None
     pickup_address: Optional[str] = None
@@ -180,6 +205,8 @@ class RideReceiptResponse(BaseModel):
     ride_id: Optional[UUID] = None
     status: str
     city_name: Optional[str] = None
+    vehicle_category_slug: str = "bike"
+    vehicle_category_name: str = "Bike"
     pickup_address: Optional[str] = None
     destination_address: Optional[str] = None
     pickup_zone_name: Optional[str] = None
@@ -189,6 +216,8 @@ class RideReceiptResponse(BaseModel):
     pricing_policy_name: str = "Standard Bike Fare"
     base_fare_paise: int = 0
     distance_fare_paise: int = 0
+    time_fare_paise: int = 0
+    booking_fee_paise: int = 0
     waiting_fare_paise: int = 0
     minimum_fare_adjustment_paise: int = 0
     promo_discount_paise: int = 0

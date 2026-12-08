@@ -54,6 +54,7 @@ import {
   useUpdateZone,
   useZones,
 } from "@/hooks/useAdmin";
+import { useAdminVehicleCategories } from "@/hooks/useVehicleCategories";
 import { City, ComplianceRecord } from "@/types";
 import { cn, formatINR } from "@/lib/utils";
 
@@ -85,12 +86,15 @@ interface CityWorkspaceProps {
 export function CityWorkspace({ city, onClose }: CityWorkspaceProps) {
   const [activeTab, setActiveTab] = React.useState("overview");
 
+  const [fareCategorySlug, setFareCategorySlug] = React.useState("bike");
+  const categoriesQuery = useAdminVehicleCategories(city.id);
+
   // Queries
   const performanceQuery = useCityPerformance(city.id);
   const complianceQuery = useCityCompliance(city.id);
   const zonesQuery = useZones(city.id);
   const settingsQuery = useCitySettings(city.id);
-  const pricingQuery = useCityPricing(city.id);
+  const pricingQuery = useCityPricing(city.id, fareCategorySlug);
   const adminsQuery = useCityAdmins(city.id);
 
   // Mutations
@@ -215,31 +219,75 @@ export function CityWorkspace({ city, onClose }: CityWorkspaceProps) {
   const [fareName, setFareName] = React.useState("Standard Bike Fare");
   const [baseFareInr, setBaseFareInr] = React.useState("15");
   const [perKmInr, setPerKmInr] = React.useState("7");
+  const [perMinInr, setPerMinInr] = React.useState("0");
+  const [bookingFeeInr, setBookingFeeInr] = React.useState("0");
   const [minFareInr, setMinFareInr] = React.useState("20");
+  const [minDistanceKm, setMinDistanceKm] = React.useState("0");
   const [waitingInr, setWaitingInr] = React.useState("1");
-  const [cancelInr, setCancelInr] = React.useState("10");
+  const [cancelInr, setCancelInr] = React.useState("15");
   const [freeWaitMins, setFreeWaitMins] = React.useState("3");
+  const [surgeMultiplier, setSurgeMultiplier] = React.useState("1");
 
   const [commPercent, setCommPercent] = React.useState("15");
   const [minCommInr, setMinCommInr] = React.useState("3");
 
   React.useEffect(() => {
     const f = pricingQuery.data?.active_fare_config;
+    const catMeta = (categoriesQuery.data ?? []).find(
+      (cat) => cat.slug === fareCategorySlug
+    );
+    const catDefaults = catMeta?.fare_defaults;
     if (f) {
-      setFareName(f.name || "Standard Bike Fare");
+      setFareName(f.name || `Standard ${catMeta?.display_name || "Bike"} Fare`);
       setBaseFareInr(String((f.base_fare_paise / 100).toFixed(2)));
       setPerKmInr(String((f.per_km_fare_paise / 100).toFixed(2)));
+      setPerMinInr(String(((f.per_minute_fare_paise ?? 0) / 100).toFixed(2)));
+      setBookingFeeInr(String(((f.booking_fee_paise ?? 0) / 100).toFixed(2)));
       setMinFareInr(String((f.minimum_fare_paise / 100).toFixed(2)));
+      setMinDistanceKm(String(f.min_distance_km ?? 0));
       setWaitingInr(String((f.waiting_charge_per_min_paise / 100).toFixed(2)));
       setCancelInr(String((f.cancellation_charge_paise / 100).toFixed(2)));
       setFreeWaitMins(String(f.free_waiting_minutes ?? 3));
+      setSurgeMultiplier(String(f.surge_multiplier ?? 1));
+    } else if (catDefaults) {
+      setFareName(
+        catDefaults.name || `Standard ${catMeta?.display_name || "Vehicle"} Fare`
+      );
+      setBaseFareInr(
+        String((((catDefaults.base_fare_paise ?? 1500) as number) / 100).toFixed(2))
+      );
+      setPerKmInr(
+        String((((catDefaults.per_km_fare_paise ?? 700) as number) / 100).toFixed(2))
+      );
+      setPerMinInr(
+        String((((catDefaults.per_minute_fare_paise ?? 0) as number) / 100).toFixed(2))
+      );
+      setBookingFeeInr(
+        String((((catDefaults.booking_fee_paise ?? 0) as number) / 100).toFixed(2))
+      );
+      setMinFareInr(
+        String((((catDefaults.minimum_fare_paise ?? 2000) as number) / 100).toFixed(2))
+      );
+      setMinDistanceKm(String(catDefaults.min_distance_km ?? 0));
+      setWaitingInr(
+        String(
+          (((catDefaults.waiting_charge_per_min_paise ?? 100) as number) / 100).toFixed(2)
+        )
+      );
+      setCancelInr(
+        String(
+          (((catDefaults.cancellation_charge_paise ?? 1500) as number) / 100).toFixed(2)
+        )
+      );
+      setFreeWaitMins(String(catDefaults.free_waiting_minutes ?? 3));
+      setSurgeMultiplier(String(catDefaults.surge_multiplier ?? 1));
     }
     const c = pricingQuery.data?.active_commission_config;
     if (c) {
       setCommPercent(String(c.commission_rate_percent ?? 15));
       setMinCommInr(String((c.minimum_commission_paise / 100).toFixed(2)));
     }
-  }, [pricingQuery.data]);
+  }, [pricingQuery.data, fareCategorySlug, categoriesQuery.data]);
 
   // Tab 5: City Admins form
   const [adminEmail, setAdminEmail] = React.useState("");
@@ -1001,13 +1049,29 @@ export function CityWorkspace({ city, onClose }: CityWorkspaceProps) {
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
+                      const chosenCat = (categoriesQuery.data ?? []).find(
+                        (cat) => cat.slug === fareCategorySlug
+                      );
                       updateFarePolicy.mutate({
                         cityId: city.id,
                         payload: {
-                          name: fareName.trim() || "Standard Bike Fare",
+                          vehicle_category_id: chosenCat?.id ?? null,
+                          vehicle_category_slug: fareCategorySlug,
+                          name:
+                            fareName.trim() ||
+                            `Standard ${chosenCat?.display_name || "Bike"} Fare`,
                           base_fare_paise: Math.round(Number(baseFareInr) * 100),
                           per_km_fare_paise: Math.round(Number(perKmInr) * 100),
-                          minimum_fare_paise: Math.round(Number(minFareInr) * 100),
+                          per_minute_fare_paise: Math.round(
+                            Number(perMinInr || 0) * 100
+                          ),
+                          booking_fee_paise: Math.round(
+                            Number(bookingFeeInr || 0) * 100
+                          ),
+                          minimum_fare_paise: Math.round(
+                            Number(minFareInr) * 100
+                          ),
+                          min_distance_km: Number(minDistanceKm || 0),
                           waiting_charge_per_min_paise: Math.round(
                             Number(waitingInr) * 100
                           ),
@@ -1015,16 +1079,39 @@ export function CityWorkspace({ city, onClose }: CityWorkspaceProps) {
                             Number(cancelInr) * 100
                           ),
                           free_waiting_minutes: Math.round(Number(freeWaitMins)),
+                          surge_multiplier: Math.max(
+                            1,
+                            Number(surgeMultiplier || 1)
+                          ),
                         },
                       });
                     }}
                     className="space-y-4 rounded-xl border border-surface-border p-5"
                   >
-                    <div className="flex items-center gap-2">
-                      <IndianRupee className="h-4 w-4 text-brand-500" />
-                      <h4 className="text-base font-bold text-text-primary">
-                        City Fare Policy (INR)
-                      </h4>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <IndianRupee className="h-4 w-4 text-brand-500" />
+                        <h4 className="text-base font-bold text-text-primary">
+                          City Fare Policy (INR)
+                        </h4>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(categoriesQuery.data ?? []).map((cat) => (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => setFareCategorySlug(cat.slug)}
+                            className={cn(
+                              "rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors",
+                              fareCategorySlug === cat.slug
+                                ? "border-brand-500 bg-brand-500 text-white"
+                                : "border-surface-border bg-white text-text-secondary hover:border-brand-300"
+                            )}
+                          >
+                            {cat.display_name}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <Input
                       label="Policy Name"
@@ -1054,6 +1141,27 @@ export function CityWorkspace({ city, onClose }: CityWorkspaceProps) {
                         onChange={(e) => setMinFareInr(e.target.value)}
                       />
                       <Input
+                        label="Per min (₹)"
+                        type="number"
+                        step="0.25"
+                        value={perMinInr}
+                        onChange={(e) => setPerMinInr(e.target.value)}
+                      />
+                      <Input
+                        label="Booking Fee (₹)"
+                        type="number"
+                        step="0.5"
+                        value={bookingFeeInr}
+                        onChange={(e) => setBookingFeeInr(e.target.value)}
+                      />
+                      <Input
+                        label="Min Dist (km)"
+                        type="number"
+                        step="0.1"
+                        value={minDistanceKm}
+                        onChange={(e) => setMinDistanceKm(e.target.value)}
+                      />
+                      <Input
                         label="Wait / min (₹)"
                         type="number"
                         step="0.5"
@@ -1073,9 +1181,22 @@ export function CityWorkspace({ city, onClose }: CityWorkspaceProps) {
                         value={freeWaitMins}
                         onChange={(e) => setFreeWaitMins(e.target.value)}
                       />
+                      <Input
+                        label="Surge Multiplier"
+                        type="number"
+                        step="0.1"
+                        min={1}
+                        max={5}
+                        value={surgeMultiplier}
+                        onChange={(e) => setSurgeMultiplier(e.target.value)}
+                      />
                     </div>
                     <Button type="submit" isLoading={updateFarePolicy.isPending}>
-                      Save Fare Policy
+                      Save{" "}
+                      {fareCategorySlug === "e_rickshaw"
+                        ? "E-Rickshaw"
+                        : fareCategorySlug.toUpperCase()}{" "}
+                      Fare Policy
                     </Button>
                   </form>
 

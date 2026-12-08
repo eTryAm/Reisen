@@ -392,7 +392,8 @@ export function useCalculateRoute() {
 export function useNearbyCaptains(
   lat?: number | null,
   lng?: number | null,
-  enabled = true
+  enabled = true,
+  vehicleCategory?: string | null
 ) {
   return useQuery({
     queryKey: [
@@ -400,11 +401,17 @@ export function useNearbyCaptains(
       "nearby",
       lat != null ? Number(lat.toFixed(3)) : null,
       lng != null ? Number(lng.toFixed(3)) : null,
+      vehicleCategory || "all",
     ],
     queryFn: () =>
       apiClient.get<{ captains: NearbyCaptain[]; count: number }>(
         "/captains/nearby",
-        { lat, lng, radius_km: 5 }
+        {
+          lat,
+          lng,
+          radius_km: 5,
+          ...(vehicleCategory ? { vehicle_category: vehicleCategory } : {}),
+        }
       ),
     enabled: Boolean(enabled && lat != null && lng != null),
     refetchInterval: enabled ? 12000 : false,

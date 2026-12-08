@@ -41,7 +41,8 @@ const navSections = [
   {
     title: "Operations",
     items: [
-      { href: "/admin/rides", label: "Live Rides", icon: Activity },
+      { href: "/admin/rides", label: "Live & All Rides", icon: Activity },
+      { href: "/admin/vehicles", label: "Vehicle Categories", icon: Bike },
       { href: "/admin/cities", label: "Cities", icon: Building2 },
       { href: "/admin/zones", label: "Zones", icon: MapPin },
     ],

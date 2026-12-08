@@ -36,7 +36,8 @@ from app.schemas.ride import (
     RideRequestCreate,
     RideRequestResponse,
 )
-from app.services.fare_service import build_ride_estimate
+from app.schemas.vehicle_category import MultiCategoryRideEstimatesResponse
+from app.services.fare_service import build_multi_category_estimates, build_ride_estimate
 from app.services.ride_engine_service import get_online_captain_user_ids_in_city
 from app.services.ride_query_service import (
     ACTIVE_REQUEST_STATUSES,
@@ -132,8 +133,40 @@ async def estimate_ride_fare(
         promo_code=payload.promo_code,
         redis=redis,
         actor_key=f"user:{current_user.id}",
+        vehicle_category_id=payload.vehicle_category_id,
+        vehicle_category=payload.vehicle_category,
     )
     return RideEstimateResponse(**estimate)
+
+
+@router.post("/estimates", response_model=MultiCategoryRideEstimatesResponse)
+async def estimate_all_vehicle_categories(
+    payload: RideEstimateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Calculate route once and return fares & availability across all visible vehicle categories."""
+    passenger_id: Optional[UUID] = None
+    utype = current_user.user_type.value if hasattr(current_user.user_type, "value") else str(current_user.user_type)
+    if utype == UserType.passenger.value:
+        p = (
+            await db.execute(select(Passenger).where(Passenger.user_id == current_user.id))
+        ).scalar_one_or_none()
+        passenger_id = p.id if p else None
+
+    result = await build_multi_category_estimates(
+        db=db,
+        pickup_lat=payload.pickup_latitude,
+        pickup_lng=payload.pickup_longitude,
+        dropoff_lat=payload.destination_latitude,
+        dropoff_lng=payload.destination_longitude,
+        passenger_id=passenger_id,
+        promo_code=payload.promo_code,
+        redis=redis,
+        actor_key=f"user:{current_user.id}",
+    )
+    return MultiCategoryRideEstimatesResponse(**result)
 
 
 @router.post("/request", response_model=RideRequestResponse, status_code=status.HTTP_201_CREATED)
@@ -144,9 +177,9 @@ async def create_ride_request(
     redis: aioredis.Redis = Depends(get_redis),
 ):
     """
-    Create a ride request after server-side geographic validation,
-    duplicate active-booking check, and server-side fare snapshot calculation.
-    Broadcasts `new_ride_offer` via WebSocket to online approved captains in the city.
+    Create a category-scoped ride request after server-side category & geographic validation,
+    duplicate active-booking check, and immutable server-side fare snapshot calculation.
+    Broadcasts `new_ride_offer` via WebSocket strictly to eligible captains in the city.
     """
     passenger = await _get_passenger_for_user(current_user, db)
     if passenger.is_blocked:
@@ -183,8 +216,10 @@ async def create_ride_request(
         promo_code=payload.promo_code,
         redis=redis,
         actor_key=f"user:{current_user.id}",
+        vehicle_category_id=payload.vehicle_category_id,
+        vehicle_category=payload.vehicle_category,
     )
-    if not estimate["is_serviceable"]:
+    if not estimate["is_serviceable"] or not estimate.get("is_bookable", True):
         if estimate.get("reason_code") == "ROUTE_UNAVAILABLE":
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -214,14 +249,25 @@ async def create_ride_request(
         "pricing_scope": estimate.get("pricing_scope"),
         "fare_configuration_id": str(estimate["fare_configuration_id"]) if estimate.get("fare_configuration_id") else None,
         "fare_configuration_name": estimate.get("fare_configuration_name"),
+        "fare_config_version": int(estimate.get("fare_config_version", 1)),
+        "vehicle_category_id": str(estimate["vehicle_category_id"]) if estimate.get("vehicle_category_id") else None,
+        "vehicle_category_slug": estimate.get("vehicle_category_slug", "bike"),
+        "vehicle_category_name": estimate.get("vehicle_category_name", "Bike"),
         "fare_type": "estimated",
         "base_fare_paise": estimate["base_fare_paise"],
         "distance_fare_paise": estimate["distance_fare_paise"],
+        "per_km_fare_paise": estimate.get("per_km_fare_paise"),
+        "per_minute_fare_paise": estimate.get("per_minute_fare_paise", 0),
+        "time_fare_paise": estimate.get("time_fare_paise", 0),
+        "booking_fee_paise": estimate.get("booking_fee_paise", 0),
         "minimum_fare_paise": estimate["minimum_fare_paise"],
         "minimum_fare_adjustment_paise": estimate["minimum_fare_adjustment_paise"],
+        "min_distance_km": estimate.get("min_distance_km", 0.0),
         "waiting_charge_per_min_paise": estimate["waiting_charge_per_min_paise"],
         "free_waiting_minutes": estimate["free_waiting_minutes"],
         "cancellation_charge_paise": estimate["cancellation_charge_paise"],
+        "rounding_unit_paise": estimate.get("rounding_unit_paise", 1),
+        "surge_multiplier": estimate.get("surge_multiplier", 1.0),
         "promo_code": estimate.get("promo_code"),
         "promo_discount_paise": estimate["promo_discount_paise"],
         "estimated_fare_paise": estimate["estimated_fare_paise"],
@@ -245,6 +291,8 @@ async def create_ride_request(
         estimated_duration_minutes=estimate["estimated_duration_minutes"],
         estimated_fare_paise=estimate["estimated_fare_paise"],
         fare_configuration_id=estimate.get("fare_configuration_id"),
+        vehicle_category_id=estimate.get("vehicle_category_id"),
+        vehicle_category_slug=estimate.get("vehicle_category_slug", "bike"),
         promo_code_id=estimate.get("promo_code_id"),
         fare_breakdown_snapshot=snapshot,
         status=RideRequestStatus.searching,
@@ -301,11 +349,17 @@ async def create_ride_request(
         redis=redis,
     )
     captain_user_ids = (
-        await get_online_captain_user_ids_in_city(db, city_id) if city_id else []
+        await get_online_captain_user_ids_in_city(
+            db,
+            city_id,
+            vehicle_category_slug=ride_req.vehicle_category_slug,
+        )
+        if city_id
+        else []
     )
     await db.commit()
 
-    # Notify online approved captains in city via WebSocket AFTER DB commit
+    # Notify category-eligible online approved captains in city via WebSocket AFTER DB commit
     if captain_user_ids:
         await ws_manager.broadcast_to_users(
             captain_user_ids,
@@ -313,6 +367,8 @@ async def create_ride_request(
                 "type": "new_ride_offer",
                 "request_id": str(ride_req.id),
                 "city_id": str(city_id),
+                "vehicle_category_slug": ride_req.vehicle_category_slug,
+                "vehicle_category_name": serialized.vehicle_category_name,
                 "pickup_address": ride_req.pickup_address,
                 "destination_address": ride_req.destination_address,
                 "estimated_fare_paise": ride_req.estimated_fare_paise,
@@ -436,19 +492,27 @@ async def get_ride_receipt(
         ).scalar_one_or_none()
 
     snap = req.fare_breakdown_snapshot or {}
+    req_cat_slug = getattr(req, "vehicle_category_slug", None) or snap.get("vehicle_category_slug") or "bike"
+    req_cat_name = snap.get("vehicle_category_name") or (
+        "E-Rickshaw" if req_cat_slug == "e_rickshaw" else req_cat_slug.replace("_", "-").title()
+    )
     if breakdown:
         base_fare = breakdown.base_fare_paise
         distance_fare = breakdown.distance_fare_paise
+        time_fare = getattr(breakdown, "per_minute_fare_paise", 0)
+        booking_fee = getattr(breakdown, "booking_fee_paise", 0)
         waiting_fare = breakdown.waiting_fare_paise
         min_adj = 0
         promo_discount = breakdown.promo_discount_paise
         final_fare = breakdown.final_fare_paise
         distance_km = breakdown.distance_km
         duration_minutes = (ride.actual_duration_minutes if ride and ride.actual_duration_minutes else None) or (req.estimated_duration_minutes or 0)
-        policy_name = (breakdown.snapshot_config or {}).get("name", "Standard Bike Fare")
+        policy_name = (breakdown.snapshot_config or {}).get("name", f"Standard {req_cat_name} Fare")
     else:
         base_fare = int(snap.get("base_fare_paise", 0))
         distance_fare = int(snap.get("distance_fare_paise", 0))
+        time_fare = int(snap.get("time_fare_paise", 0))
+        booking_fee = int(snap.get("booking_fee_paise", 0))
         waiting_fare = 0
         min_adj = int(snap.get("minimum_fare_adjustment_paise", 0))
         promo_discount = int(snap.get("promo_discount_paise", 0))
@@ -463,11 +527,11 @@ async def get_ride_receipt(
             or 0.0
         )
         duration_minutes = int(
-            (ride.actual_duration_minutes if ride and ride.actual_duration_minutes is not None else None)
+            (ride.actual_duration_minutes if ride and ride.actual_duration_minutes else None)
             or req.estimated_duration_minutes
             or 0
         )
-        policy_name = snap.get("fare_configuration_name") or "Standard Bike Fare"
+        policy_name = snap.get("fare_configuration_name") or f"Standard {req_cat_name} Fare"
 
     cancelled_at = ride.cancelled_at if ride else None
     if cancelled_at is None and snap.get("cancelled_at"):
@@ -482,6 +546,8 @@ async def get_ride_receipt(
         ride_id=ride.id if ride else None,
         status=normalize_ride_status(req, ride),
         city_name=city_name,
+        vehicle_category_slug=req_cat_slug,
+        vehicle_category_name=req_cat_name,
         pickup_address=req.pickup_address,
         destination_address=req.destination_address,
         pickup_zone_name=pz_name,
@@ -491,6 +557,8 @@ async def get_ride_receipt(
         pricing_policy_name=policy_name,
         base_fare_paise=base_fare,
         distance_fare_paise=distance_fare,
+        time_fare_paise=time_fare,
+        booking_fee_paise=booking_fee,
         waiting_fare_paise=waiting_fare,
         minimum_fare_adjustment_paise=min_adj,
         promo_discount_paise=promo_discount,
@@ -585,7 +653,9 @@ async def cancel_ride(
         )
     )
     searching_captains = (
-        await get_online_captain_user_ids_in_city(db, req.city_id)
+        await get_online_captain_user_ids_in_city(
+            db, req.city_id, vehicle_category_slug=getattr(req, "vehicle_category_slug", None)
+        )
         if was_searching and req.city_id
         else []
     )

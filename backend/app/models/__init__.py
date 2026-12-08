@@ -24,10 +24,12 @@ from app.models.support import SupportTicket, TicketMessage
 from app.models.notification import Notification, NotificationTemplate
 from app.models.audit import AuditLog, AdminActivityLog
 from app.models.site_settings import PlatformSettings
+from app.models.vehicle_category import VehicleCategory, VehicleCategoryAvailability
 
 __all__ = [
     "User", "UserProfile", "Role", "Permission", "UserRole", "RolePermission",
     "City", "ServiceZone", "CitySettings", "ComplianceRecord",
+    "VehicleCategory", "VehicleCategoryAvailability",
     "Captain", "CaptainDocument", "Vehicle", "VehicleDocument",
     "Passenger", "EmergencyContact",
     "PassengerSavedLocation", "PassengerRecentSearch", "PassengerSOSAlert",

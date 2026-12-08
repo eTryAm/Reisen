@@ -20,6 +20,11 @@ from app.models.city import City
 from app.models.passenger import Passenger
 from app.models.ride import LocationUpdate, Ride, RideRequest, RideRequestStatus
 from app.models.user import User, UserProfile
+from app.models.vehicle_category import (
+    VehicleCategory,
+    resolve_category_slug_from_vehicle_type,
+    resolve_default_vehicle_type_for_slug,
+)
 from app.schemas.captain import (
     AvailabilityUpdate,
     CaptainActiveRideResponse,
@@ -41,6 +46,10 @@ from app.schemas.weekly_dispatch import (
 )
 from app.services.audit_service import record_audit_log
 from app.services.captain_tracking_service import CaptainTrackingService
+from app.services.vehicle_category_service import (
+    resolve_vehicle_category,
+    validate_category_bookable,
+)
 from app.services.weekly_dispatch_service import (
     get_captain_weekly_dispatch_overview,
     submit_captain_weekly_dispatch,
@@ -169,9 +178,30 @@ async def upsert_my_vehicle(
     current_user: User = Depends(require_captain),
     db: AsyncSession = Depends(get_db),
 ):
-    """Create or update the captain's active motorcycle."""
+    """Create or update a captain vehicle tied to an active vehicle category."""
     captain = await _get_captain(current_user, db)
     reg_clean = payload.registration_number.strip().upper()
+
+    target_cat = await resolve_vehicle_category(
+        db,
+        category_id=payload.vehicle_category_id,
+        category_slug=payload.vehicle_category_slug,
+        vehicle_type=payload.vehicle_type,
+        fallback_slug="bike",
+        raise_if_missing=True,
+    )
+    assert target_cat is not None
+    if target_cat.is_coming_soon or not target_cat.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{target_cat.display_name} onboarding is not open yet.",
+        )
+
+    resolved_vtype = (
+        payload.vehicle_type.strip()
+        if payload.vehicle_type and resolve_category_slug_from_vehicle_type(payload.vehicle_type) == target_cat.slug
+        else resolve_default_vehicle_type_for_slug(target_cat.slug)
+    )
 
     existing_reg = (
         await db.execute(select(Vehicle).where(Vehicle.registration_number == reg_clean))
@@ -185,42 +215,123 @@ async def upsert_my_vehicle(
     prior_vehicles = (
         await db.execute(select(Vehicle).where(Vehicle.captain_id == captain.id))
     ).scalars().all()
-    for v in prior_vehicles:
-        v.is_active = False
+
+    cap_status = captain.status.value if hasattr(captain.status, "value") else str(captain.status)
+    has_approved_in_cat = any(
+        getattr(v, "approval_status", "approved") == "approved"
+        and (
+            v.vehicle_category_id == target_cat.id
+            or resolve_category_slug_from_vehicle_type(v.vehicle_type) == target_cat.slug
+        )
+        for v in prior_vehicles
+    )
+
+    if cap_status != CaptainStatus.approved.value:
+        target_approval = "pending_verification"
+        should_activate = True
+    elif has_approved_in_cat:
+        active_ride = await get_captain_active_ride(captain, db)
+        if active_ride is not None and (not existing_reg or not existing_reg.is_active):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot switch active vehicle while a ride is in progress",
+            )
+        target_approval = "approved"
+        should_activate = True
+    else:
+        target_approval = "pending_verification"
+        should_activate = False
+
+    if should_activate:
+        for v in prior_vehicles:
+            v.is_active = False
 
     if existing_reg:
         existing_reg.make = payload.make.strip()
         existing_reg.model = payload.model.strip()
         existing_reg.color = payload.color.strip()
         existing_reg.year = payload.year
-        existing_reg.vehicle_type = payload.vehicle_type
-        existing_reg.is_active = True
-        await db.flush()
-        await db.refresh(existing_reg)
-        await db.commit()
-        await ws_manager.broadcast_to_admins(
-            {"type": "admin_captain_update", "captain_id": str(captain.id)}
+        existing_reg.vehicle_type = resolved_vtype
+        existing_reg.vehicle_category_id = target_cat.id
+        existing_reg.approval_status = target_approval
+        existing_reg.rejection_reason = None
+        existing_reg.is_active = should_activate
+        vehicle = existing_reg
+    else:
+        vehicle = Vehicle(
+            captain_id=captain.id,
+            registration_number=reg_clean,
+            make=payload.make.strip(),
+            model=payload.model.strip(),
+            color=payload.color.strip(),
+            year=payload.year,
+            vehicle_type=resolved_vtype,
+            vehicle_category_id=target_cat.id,
+            approval_status=target_approval,
+            is_active=should_activate,
         )
-        return existing_reg
+        db.add(vehicle)
 
-    vehicle = Vehicle(
-        captain_id=captain.id,
-        registration_number=reg_clean,
-        make=payload.make.strip(),
-        model=payload.model.strip(),
-        color=payload.color.strip(),
-        year=payload.year,
-        vehicle_type=payload.vehicle_type,
-        is_active=True,
-    )
-    db.add(vehicle)
     await db.flush()
     await db.refresh(vehicle)
     await db.commit()
     await ws_manager.broadcast_to_admins(
         {"type": "admin_captain_update", "captain_id": str(captain.id)}
     )
-    return vehicle
+    resp = VehicleResponse.model_validate(vehicle)
+    resp.vehicle_category_slug = target_cat.slug
+    resp.vehicle_category_name = target_cat.display_name
+    return resp
+
+
+@router.post("/me/vehicles/{vehicle_id}/activate", response_model=CaptainDetailResponse)
+async def activate_my_vehicle(
+    vehicle_id: UUID,
+    current_user: User = Depends(require_captain),
+    db: AsyncSession = Depends(get_db),
+):
+    """Switch active operating vehicle/category among the captain's approved vehicles."""
+    captain = await _get_captain(current_user, db)
+    active_ride = await get_captain_active_ride(captain, db)
+    if active_ride is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot change active vehicle while a ride is active",
+        )
+
+    vehicles = (
+        await db.execute(select(Vehicle).where(Vehicle.captain_id == captain.id))
+    ).scalars().all()
+    target = next((v for v in vehicles if v.id == vehicle_id), None)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vehicle not found")
+
+    if getattr(target, "approval_status", "approved") != "approved":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This vehicle is awaiting admin verification before activation",
+        )
+
+    cat = await resolve_vehicle_category(
+        db,
+        category_id=target.vehicle_category_id,
+        vehicle_type=target.vehicle_type,
+        fallback_slug="bike",
+        raise_if_missing=False,
+    )
+    if cat is not None:
+        await validate_category_bookable(db, cat, city_id=captain.city_id)
+
+    for v in vehicles:
+        v.is_active = v.id == target.id
+
+    await db.flush()
+    detail = await build_captain_detail(captain, db)
+    await db.commit()
+    await ws_manager.broadcast_to_admins(
+        {"type": "admin_captain_update", "captain_id": str(captain.id)}
+    )
+    return detail
 
 
 @router.get("/me/documents", response_model=List[CaptainDocumentResponse])
@@ -642,11 +753,12 @@ async def list_nearby_available_captains(
     lng: Optional[float] = Query(None, ge=-180, le=180),
     lon: Optional[float] = Query(None, ge=-180, le=180),
     radius_km: float = Query(5.0, gt=0.2, le=25.0),
+    vehicle_category: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     redis: aioredis.Redis = Depends(get_redis),
 ):
-    """Return anonymized coordinates of online available captains near pickup without exposing PII."""
+    """Return anonymized coordinates of online available captains near pickup, optionally filtered by vehicle category."""
     lon_val = lng if lng is not None else lon
     if lon_val is None:
         raise HTTPException(
@@ -659,6 +771,7 @@ async def list_nearby_available_captains(
         radius_km=radius_km,
         db=db,
         redis=redis,
+        vehicle_category_slug=vehicle_category,
     )
     return {"captains": captains, "count": len(captains)}
 

@@ -877,18 +877,47 @@ async def get_city_performance(
 @router.get("/{city_id}/pricing")
 async def get_city_pricing(
     city_id: UUID,
+    vehicle_category_id: Optional[UUID] = None,
+    vehicle_category_slug: Optional[str] = None,
     current_user: User = Depends(require_city_access()),
     db: AsyncSession = Depends(get_db),
 ):
-    """Get active & historical fare and commission configurations for a city."""
+    """Get active & historical fare and commission configurations for a city (scoped optionally by vehicle category)."""
     await _get_city_or_404(city_id, db)
-    fare_rows = (
-        await db.execute(
-            select(FareConfiguration)
-            .where(FareConfiguration.city_id == city_id, FareConfiguration.zone_id.is_(None))
-            .order_by(FareConfiguration.created_at.desc())
+    from app.services.vehicle_category_service import (
+        get_all_vehicle_categories,
+        resolve_vehicle_category,
+    )
+
+    cats = await get_all_vehicle_categories(db, auto_seed_if_empty=True)
+    cats_by_id = {c.id: c for c in cats}
+    bike_cat = next((c for c in cats if c.slug == "bike"), None)
+
+    target_cat = None
+    if vehicle_category_id is not None or vehicle_category_slug:
+        target_cat = await resolve_vehicle_category(
+            db,
+            category_id=vehicle_category_id,
+            category_slug=vehicle_category_slug,
+            fallback_slug=None,
+            raise_if_missing=True,
         )
-    ).scalars().all()
+
+    fare_stmt = (
+        select(FareConfiguration)
+        .where(FareConfiguration.city_id == city_id, FareConfiguration.zone_id.is_(None))
+        .order_by(FareConfiguration.created_at.desc())
+    )
+    if target_cat is not None:
+        if bike_cat and target_cat.id == bike_cat.id:
+            fare_stmt = fare_stmt.where(
+                (FareConfiguration.vehicle_category_id == target_cat.id)
+                | (FareConfiguration.vehicle_category_id.is_(None))
+            )
+        else:
+            fare_stmt = fare_stmt.where(FareConfiguration.vehicle_category_id == target_cat.id)
+
+    fare_rows = (await db.execute(fare_stmt)).scalars().all()
     comm_rows = (
         await db.execute(
             select(CommissionConfiguration)
@@ -897,13 +926,25 @@ async def get_city_pricing(
         )
     ).scalars().all()
 
+    def _enrich(cfg: FareConfiguration) -> FareConfigResponse:
+        resp = FareConfigResponse.model_validate(cfg)
+        cat = cats_by_id.get(cfg.vehicle_category_id) if cfg.vehicle_category_id else bike_cat
+        if cat:
+            resp.vehicle_category_id = cfg.vehicle_category_id or cat.id
+            resp.vehicle_category_slug = cat.slug
+            resp.vehicle_category_name = cat.display_name
+        else:
+            resp.vehicle_category_slug = "bike"
+            resp.vehicle_category_name = "Bike"
+        return resp
+
     active_fare = next((f for f in fare_rows if f.is_active), None)
     active_comm = next((c for c in comm_rows if c.is_active), None)
 
     return {
         "city_id": str(city_id),
-        "active_fare_config": FareConfigResponse.model_validate(active_fare) if active_fare else None,
-        "fare_history": [FareConfigResponse.model_validate(f) for f in fare_rows],
+        "active_fare_config": _enrich(active_fare) if active_fare else None,
+        "fare_history": [_enrich(f) for f in fare_rows],
         "active_commission_config": CommissionConfigResponse.model_validate(active_comm) if active_comm else None,
         "commission_history": [CommissionConfigResponse.model_validate(c) for c in comm_rows],
     }
@@ -918,21 +959,37 @@ async def update_city_fare_policy(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Create a new versioned FareConfiguration for the city, closing any
-    previous active city-level config without overwriting historical rows.
+    Create a new versioned FareConfiguration for the city + vehicle category, closing any
+    previous active city-level config for THAT SAME category without touching other categories.
     """
     city = await _get_city_or_404(city_id, db)
     now_utc = datetime.now(timezone.utc)
+    from app.services.vehicle_category_service import resolve_vehicle_category
 
-    active_configs = (
-        await db.execute(
-            select(FareConfiguration).where(
-                FareConfiguration.city_id == city_id,
-                FareConfiguration.zone_id.is_(None),
-                FareConfiguration.is_active.is_(True),
-            )
+    target_cat = await resolve_vehicle_category(
+        db,
+        category_id=payload.vehicle_category_id,
+        category_slug=payload.vehicle_category_slug,
+        fallback_slug="bike",
+        raise_if_missing=True,
+    )
+    target_cat_id = target_cat.id if target_cat else None
+
+    active_stmt = select(FareConfiguration).where(
+        FareConfiguration.city_id == city_id,
+        FareConfiguration.zone_id.is_(None),
+        FareConfiguration.is_active.is_(True),
+    )
+    if target_cat and target_cat.slug == "bike":
+        active_stmt = active_stmt.where(
+            (FareConfiguration.vehicle_category_id == target_cat_id)
+            | (FareConfiguration.vehicle_category_id.is_(None))
         )
-    ).scalars().all()
+    elif target_cat_id is not None:
+        active_stmt = active_stmt.where(FareConfiguration.vehicle_category_id == target_cat_id)
+
+    active_configs = (await db.execute(active_stmt)).scalars().all()
+    max_version = max([int(getattr(p, "config_version", 1) or 1) for p in active_configs], default=0)
     for prev in active_configs:
         prev.is_active = False
         prev.effective_until = now_utc
@@ -940,13 +997,20 @@ async def update_city_fare_policy(
     new_config = FareConfiguration(
         city_id=city_id,
         zone_id=None,
+        vehicle_category_id=target_cat_id,
         name=payload.name,
         base_fare_paise=payload.base_fare_paise,
         per_km_fare_paise=payload.per_km_fare_paise,
+        per_minute_fare_paise=payload.per_minute_fare_paise,
+        booking_fee_paise=payload.booking_fee_paise,
         minimum_fare_paise=payload.minimum_fare_paise,
+        min_distance_km=payload.min_distance_km,
         waiting_charge_per_min_paise=payload.waiting_charge_per_min_paise,
         cancellation_charge_paise=payload.cancellation_charge_paise,
         free_waiting_minutes=payload.free_waiting_minutes,
+        rounding_unit_paise=payload.rounding_unit_paise,
+        surge_multiplier=payload.surge_multiplier,
+        config_version=max_version + 1,
         is_active=True,
         effective_from=now_utc,
         created_by=current_user.id,
@@ -958,7 +1022,10 @@ async def update_city_fare_policy(
         db=db,
         admin_user_id=current_user.id,
         action_type=AdminActionType.fare_update,
-        description=f"Updated city fare policy for '{city.name}' (base={payload.base_fare_paise}p, per_km={payload.per_km_fare_paise}p)",
+        description=(
+            f"Updated {target_cat.display_name if target_cat else 'Bike'} fare policy for "
+            f"'{city.name}' (base={payload.base_fare_paise}p, per_km={payload.per_km_fare_paise}p)"
+        ),
         affected_entity_type="fare_configuration",
         affected_entity_id=new_config.id,
         city_id=city_id,
@@ -966,7 +1033,11 @@ async def update_city_fare_policy(
     )
     await db.flush()
     await db.refresh(new_config)
-    return new_config
+    resp = FareConfigResponse.model_validate(new_config)
+    if target_cat:
+        resp.vehicle_category_slug = target_cat.slug
+        resp.vehicle_category_name = target_cat.display_name
+    return resp
 
 
 @router.put("/{city_id}/commission-policy", response_model=CommissionConfigResponse)

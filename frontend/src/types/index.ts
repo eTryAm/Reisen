@@ -99,10 +99,93 @@ export interface SOSAlertResponse {
   created_at: string;
 }
 
-export interface RideEstimate {
+export interface VehicleCategory {
+  id: string;
+  slug: string;
+  name: string;
+  display_name: string;
+  tagline?: string | null;
+  description?: string | null;
+  icon_key: string;
+  capacity: number;
+  is_active: boolean;
+  is_coming_soon: boolean;
+  is_booking_enabled: boolean;
+  is_bookable: boolean;
+  area_available: boolean;
+  availability_reason_code?: string | null;
+  availability_message?: string | null;
+  sort_order: number;
+  required_documents?: string[];
+  captain_eligibility_requirements?: Record<string, unknown>;
+  default_eta_minutes?: number;
+  eta_speed_multiplier?: number;
+  fare_defaults?: Partial<FareConfiguration> | null;
+  metadata?: Record<string, unknown>;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface VehicleCategoryAvailabilityRule {
+  id: string;
+  vehicle_category_id: string;
+  city_id: string;
+  zone_id?: string | null;
+  city_name?: string | null;
+  zone_name?: string | null;
+  is_available: boolean;
+  notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RideCategoryEstimateItem {
+  vehicle_category_id: string;
+  vehicle_category_slug: string;
+  name: string;
+  display_name: string;
+  tagline?: string | null;
+  description?: string | null;
+  icon_key: string;
+  capacity: number;
+  is_active: boolean;
+  is_coming_soon: boolean;
+  is_bookable: boolean;
+  area_available: boolean;
+  availability_reason_code: string;
+  availability_message: string;
+  sort_order: number;
+  estimated_arrival_minutes?: number | null;
+  available_captains_count: number;
+  estimated_distance_km: number;
+  estimated_duration_minutes: number;
+  fare_configuration_id?: string | null;
+  fare_configuration_name?: string | null;
+  pricing_scope?: string | null;
+  fare_config_version?: number;
+  currency: string;
+  base_fare_paise: number;
+  distance_fare_paise: number;
+  per_minute_fare_paise: number;
+  time_fare_paise: number;
+  booking_fee_paise: number;
+  minimum_fare_paise: number;
+  minimum_fare_adjustment_paise: number;
+  min_distance_km: number;
+  waiting_charge_per_min_paise: number;
+  free_waiting_minutes: number;
+  cancellation_charge_paise: number;
+  rounding_unit_paise: number;
+  surge_multiplier: number;
+  promo_code?: string | null;
+  promo_discount_paise: number;
+  promo_error?: string | null;
+  estimated_fare_paise: number;
+}
+
+export interface MultiCategoryRideEstimatesResponse {
   is_serviceable: boolean;
-  route_available?: boolean;
-  fare_type?: string;
+  route_available: boolean;
   reason_code: string;
   validation_message: string;
   city_id?: string | null;
@@ -119,16 +202,53 @@ export interface RideEstimate {
   route_coordinates?: number[][] | null;
   distance_source?: string | null;
   currency: string;
+  categories: RideCategoryEstimateItem[];
+}
+
+export interface RideEstimate {
+  is_serviceable: boolean;
+  route_available?: boolean;
+  fare_type?: string;
+  reason_code: string;
+  validation_message: string;
+  city_id?: string | null;
+  city_name?: string | null;
+  pickup_zone_id?: string | null;
+  pickup_zone_name?: string | null;
+  destination_zone_id?: string | null;
+  destination_zone_name?: string | null;
+  vehicle_category_id?: string | null;
+  vehicle_category_slug?: string;
+  vehicle_category_name?: string;
+  is_bookable?: boolean;
+  area_available?: boolean;
+  estimated_arrival_minutes?: number | null;
+  available_captains_count?: number;
+  estimated_distance_km: number;
+  estimated_duration_minutes: number;
+  distance_meters?: number | null;
+  duration_seconds?: number | null;
+  route_polyline?: string | null;
+  route_coordinates?: number[][] | null;
+  distance_source?: string | null;
+  currency: string;
   fare_configuration_id?: string | null;
   fare_configuration_name?: string | null;
   pricing_scope?: string | null;
+  fare_config_version?: number;
   base_fare_paise: number;
   distance_fare_paise: number;
+  per_minute_fare_paise?: number;
+  time_fare_paise?: number;
+  booking_fee_paise?: number;
   minimum_fare_paise: number;
   minimum_fare_adjustment_paise: number;
+  min_distance_km?: number;
   waiting_charge_per_min_paise: number;
   free_waiting_minutes: number;
   cancellation_charge_paise: number;
+  rounding_unit_paise?: number;
+  surge_multiplier?: number;
   promo_code?: string | null;
   promo_discount_paise: number;
   promo_error?: string | null;
@@ -141,6 +261,9 @@ export interface ActiveRideRequest {
   passenger_id: string;
   city_id?: string | null;
   city_name?: string | null;
+  vehicle_category_id?: string | null;
+  vehicle_category_slug?: string;
+  vehicle_category_name?: string;
   pickup_zone_name?: string | null;
   destination_zone_name?: string | null;
   pickup_latitude: number;
@@ -173,6 +296,8 @@ export interface PassengerRideItem {
   passenger_id?: string;
   captain_id?: string | null;
   city_name?: string | null;
+  vehicle_category_slug?: string;
+  vehicle_category_name?: string;
   pickup_zone_name?: string | null;
   destination_zone_name?: string | null;
   pickup_address?: string | null;
@@ -195,6 +320,8 @@ export interface RideReceipt {
   ride_id?: string | null;
   status: string;
   city_name?: string | null;
+  vehicle_category_slug?: string;
+  vehicle_category_name?: string;
   pickup_address?: string | null;
   destination_address?: string | null;
   pickup_zone_name?: string | null;
@@ -204,6 +331,8 @@ export interface RideReceipt {
   pricing_policy_name: string;
   base_fare_paise: number;
   distance_fare_paise: number;
+  time_fare_paise?: number;
+  booking_fee_paise?: number;
   waiting_fare_paise: number;
   minimum_fare_adjustment_paise: number;
   promo_discount_paise: number;
@@ -255,6 +384,12 @@ export interface CaptainVehicle {
   color: string;
   year: number;
   vehicle_type: string;
+  vehicle_category_id?: string | null;
+  vehicle_category_slug?: string | null;
+  vehicle_category_name?: string | null;
+  approval_status?: "pending_verification" | "approved" | "rejected" | string;
+  rejection_reason?: string | null;
+  approved_at?: string | null;
   is_active: boolean;
 }
 
@@ -328,6 +463,9 @@ export interface CaptainDetail {
 export interface CaptainRideOffer {
   request_id: string;
   city_name?: string | null;
+  vehicle_category_id?: string | null;
+  vehicle_category_slug?: string;
+  vehicle_category_name?: string;
   pickup_zone_name?: string | null;
   destination_zone_name?: string | null;
   passenger_masked_name: string;
@@ -352,6 +490,9 @@ export interface CaptainActiveRide {
   request_id: string;
   status: RideStatus | string;
   city_name?: string | null;
+  vehicle_category_id?: string | null;
+  vehicle_category_slug?: string;
+  vehicle_category_name?: string;
   pickup_zone_name?: string | null;
   destination_zone_name?: string | null;
   passenger_masked_name: string;
@@ -417,6 +558,8 @@ export interface AssignedCaptainInfo {
   vehicle_make?: string | null;
   vehicle_model?: string | null;
   vehicle_color?: string | null;
+  vehicle_category_slug?: string | null;
+  vehicle_category_name?: string | null;
 }
 
 export interface NearbyCaptain {
@@ -427,6 +570,8 @@ export interface NearbyCaptain {
   distance_km: number;
   updated_at?: string | null;
   is_stale?: boolean;
+  vehicle_category_slug?: string | null;
+  vehicle_category_name?: string | null;
 }
 
 export interface MapsClientConfig {
@@ -599,13 +744,22 @@ export interface FareConfiguration {
   id?: string;
   city_id?: string | null;
   zone_id?: string | null;
+  vehicle_category_id?: string | null;
+  vehicle_category_slug?: string | null;
+  vehicle_category_name?: string | null;
   name: string;
   base_fare_paise: number;
   per_km_fare_paise: number;
+  per_minute_fare_paise?: number;
+  booking_fee_paise?: number;
   minimum_fare_paise: number;
+  min_distance_km?: number;
   waiting_charge_per_min_paise: number;
   cancellation_charge_paise: number;
   free_waiting_minutes: number;
+  rounding_unit_paise?: number;
+  surge_multiplier?: number;
+  config_version?: number;
   is_active?: boolean;
   effective_from?: string;
   effective_until?: string | null;
@@ -718,6 +872,8 @@ export interface Ride {
   passenger_name?: string;
   captain_name?: string;
   city_name?: string;
+  vehicle_category_slug?: string;
+  vehicle_category_name?: string;
   pickup_address: string;
   destination_address: string;
   pickup_latitude?: number;

@@ -169,6 +169,9 @@ export default function PassengerRideHistoryPage() {
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge status={ride.status} />
+                    {ride.vehicle_category_name && (
+                      <Badge variant="info">{ride.vehicle_category_name}</Badge>
+                    )}
                     {ride.city_name && (
                       <Badge variant="brand">{ride.city_name}</Badge>
                     )}
@@ -312,13 +315,19 @@ export default function PassengerRideHistoryPage() {
             <FareDisplay
               baseFarePaise={receiptQuery.data.base_fare_paise}
               distanceFarePaise={receiptQuery.data.distance_fare_paise}
+              timeFarePaise={receiptQuery.data.time_fare_paise ?? 0}
+              bookingFeePaise={receiptQuery.data.booking_fee_paise ?? 0}
               minimumFareAdjustmentPaise={
                 receiptQuery.data.minimum_fare_adjustment_paise ?? 0
               }
               waitingFarePaise={receiptQuery.data.waiting_fare_paise}
               discountPaise={receiptQuery.data.promo_discount_paise}
               totalFarePaise={receiptQuery.data.final_fare_paise}
-              farePolicyName={receiptQuery.data.pricing_policy_name}
+              farePolicyName={
+                receiptQuery.data.vehicle_category_name
+                  ? `${receiptQuery.data.vehicle_category_name} • ${receiptQuery.data.pricing_policy_name}`
+                  : receiptQuery.data.pricing_policy_name
+              }
             />
 
             <div className="flex items-center justify-between border-t border-surface-border pt-3 text-xs text-text-muted">

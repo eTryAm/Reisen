@@ -76,6 +76,12 @@ class RideRequest(Base, UUIDMixin):
     fare_configuration_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("fare_configurations.id", ondelete="SET NULL"), nullable=True
     )
+    vehicle_category_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("vehicle_categories.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    vehicle_category_slug: Mapped[str] = mapped_column(
+        String(50), default="bike", server_default="bike", nullable=False, index=True
+    )
     promo_code_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("promotions.id", ondelete="SET NULL"), nullable=True
     )
