@@ -320,19 +320,22 @@ def upgrade() -> None:
 
     conn.execute(
         sa.text(
-            "UPDATE fare_configurations SET vehicle_category_id = :bike_id WHERE vehicle_category_id IS NULL"
+            "UPDATE fare_configurations SET vehicle_category_id = CAST(:bike_id AS uuid) "
+            "WHERE vehicle_category_id IS NULL"
         ),
         {"bike_id": bike_id},
     )
     conn.execute(
         sa.text(
-            "UPDATE fare_breakdowns SET vehicle_category_id = :bike_id WHERE vehicle_category_id IS NULL"
+            "UPDATE fare_breakdowns SET vehicle_category_id = CAST(:bike_id AS uuid) "
+            "WHERE vehicle_category_id IS NULL"
         ),
         {"bike_id": bike_id},
     )
     conn.execute(
         sa.text(
-            "UPDATE ride_requests SET vehicle_category_id = :bike_id, vehicle_category_slug = 'bike' "
+            "UPDATE ride_requests SET vehicle_category_id = CAST(:bike_id AS uuid), "
+            "vehicle_category_slug = 'bike' "
             "WHERE vehicle_category_id IS NULL"
         ),
         {"bike_id": bike_id},
@@ -342,9 +345,9 @@ def upgrade() -> None:
             """
             UPDATE vehicles
             SET vehicle_category_id = CASE
-                WHEN LOWER(REPLACE(COALESCE(vehicle_type, ''), '-', '_')) IN ('e_rickshaw', 'erickshaw', 'electric_rickshaw') THEN :erickshaw_id
-                WHEN LOWER(REPLACE(COALESCE(vehicle_type, ''), '-', '_')) IN ('auto', 'auto_rickshaw', 'autorickshaw') THEN :auto_id
-                ELSE :bike_id
+                WHEN LOWER(REPLACE(COALESCE(vehicle_type, ''), '-', '_')) IN ('e_rickshaw', 'erickshaw', 'electric_rickshaw') THEN CAST(:erickshaw_id AS uuid)
+                WHEN LOWER(REPLACE(COALESCE(vehicle_type, ''), '-', '_')) IN ('auto', 'auto_rickshaw', 'autorickshaw') THEN CAST(:auto_id AS uuid)
+                ELSE CAST(:bike_id AS uuid)
             END
             WHERE vehicle_category_id IS NULL
             """
@@ -370,7 +373,7 @@ def upgrade() -> None:
         fare_def = spec["metadata_"]["fare_defaults"]
         has_cfg = conn.execute(
             sa.text(
-                "SELECT id FROM fare_configurations WHERE vehicle_category_id = :cid "
+                "SELECT id FROM fare_configurations WHERE vehicle_category_id = CAST(:cid AS uuid) "
                 "AND city_id IS NULL AND zone_id IS NULL LIMIT 1"
             ),
             {"cid": cat_id},
@@ -387,7 +390,7 @@ def upgrade() -> None:
                         free_waiting_minutes, rounding_unit_paise, surge_multiplier,
                         config_version, is_active, effective_from, created_at, updated_at
                     ) VALUES (
-                        :id, NULL, NULL, :cid, :name,
+                        CAST(:id AS uuid), NULL, NULL, CAST(:cid AS uuid), :name,
                         :base_fare, :per_km, :per_min,
                         :booking_fee, :min_fare, :min_dist,
                         :wait_fee, :cancel_fee,
