@@ -192,6 +192,12 @@ async def test_provider_onboarding_kyc_activation_and_suspension(
     monkeypatch.setattr(get_settings(), "UPLOAD_DIR", str(tmp_path))
     env = await _seed_rental_test_env(test_db)
 
+    # 0. Public rental cities endpoint lists active & authorized cities cleanly
+    cities_res = await client.get("/api/v1/rentals/cities")
+    assert cities_res.status_code == 200, cities_res.text
+    city_names = {row["name"] for row in cities_res.json()}
+    assert {"Jaipur", "Udaipur"}.issubset(city_names)
+
     # 1. Submit partner application
     apply_res = await client.post(
         "/api/v1/rentals/providers/apply",

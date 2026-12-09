@@ -92,6 +92,7 @@ export function useCreateCity() {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
+      queryClient.invalidateQueries({ queryKey: ["rentals", "cities"] });
       toast.success(
         `${city.name} created`,
         "Complete the 7 compliance checks before authorizing operations."
@@ -124,6 +125,7 @@ export function useQuickLaunchCity() {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
+      queryClient.invalidateQueries({ queryKey: ["rentals", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "zones"] });
       queryClient.invalidateQueries({ queryKey: ["public", "zones"] });
       toast.success(
@@ -146,6 +148,7 @@ export function useLaunchPresetCities() {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
+      queryClient.invalidateQueries({ queryKey: ["rentals", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "zones"] });
       queryClient.invalidateQueries({ queryKey: ["public", "zones"] });
       toast.success(
@@ -169,6 +172,7 @@ export function useQuickApproveCompliance() {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
+      queryClient.invalidateQueries({ queryKey: ["rentals", "cities"] });
       queryClient.invalidateQueries({
         queryKey: ["admin", "city", city.id, "compliance"],
       });
@@ -198,6 +202,7 @@ export function useAutoMetroZone() {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
+      queryClient.invalidateQueries({ queryKey: ["rentals", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "zones"] });
       queryClient.invalidateQueries({ queryKey: ["public", "zones"] });
       toast.success(
@@ -236,6 +241,7 @@ export function useUpdateCity() {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
+      queryClient.invalidateQueries({ queryKey: ["rentals", "cities"] });
       queryClient.invalidateQueries({
         queryKey: ["admin", "city", city.id, "performance"],
       });
@@ -257,6 +263,7 @@ export function useActivateCity() {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
+      queryClient.invalidateQueries({ queryKey: ["rentals", "cities"] });
       toast.success(`${city.name} is now active`);
     },
     onError: (err) => {
@@ -275,6 +282,7 @@ export function useDeactivateCity() {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
+      queryClient.invalidateQueries({ queryKey: ["rentals", "cities"] });
       toast.info(`${city.name} paused`);
     },
     onError: (err) => {
@@ -301,6 +309,7 @@ export function useAuthorizeCity() {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
+      queryClient.invalidateQueries({ queryKey: ["rentals", "cities"] });
       queryClient.invalidateQueries({
         queryKey: ["admin", "city", city.id, "compliance"],
       });
@@ -327,6 +336,7 @@ export function useRevokeCityAuthorization() {
       queryClient.invalidateQueries({ queryKey: ["admin", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "cities"] });
       queryClient.invalidateQueries({ queryKey: ["public", "service-cities"] });
+      queryClient.invalidateQueries({ queryKey: ["rentals", "cities"] });
       toast.warning(
         `Authorization revoked for ${city.name}`,
         "City has been deactivated immediately."

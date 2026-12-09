@@ -27,6 +27,7 @@ from app.core.database import get_db
 from app.core.rbac import require_passenger
 from app.core.redis import get_redis
 from app.models.city import City
+from app.services.city_catalog import KNOWN_INDIAN_CITY_CENTERS, slugify_city
 from app.models.rental import (
     CONFIRMED_RESERVATION_STATUSES,
     ModerationStatus,
@@ -144,18 +145,25 @@ async def list_rental_cities(db: AsyncSession = Depends(get_db)):
     ).all()
     counts = {cid: int(cnt) for cid, cnt in counts_rows}
 
-    return [
-        {
-            "id": str(c.id),
-            "name": c.name,
-            "state": c.state,
-            "slug": c.slug,
-            "center_latitude": c.center_latitude,
-            "center_longitude": c.center_longitude,
-            "published_vehicles_count": counts.get(c.id, 0),
-        }
-        for c in cities
-    ]
+    result = []
+    for c in cities:
+        lat, lng = (
+            KNOWN_INDIAN_CITY_CENTERS.get(c.slug)
+            or KNOWN_INDIAN_CITY_CENTERS.get(slugify_city(c.name))
+            or (None, None)
+        )
+        result.append(
+            {
+                "id": str(c.id),
+                "name": c.name,
+                "state": c.state,
+                "slug": c.slug,
+                "center_latitude": lat,
+                "center_longitude": lng,
+                "published_vehicles_count": counts.get(c.id, 0),
+            }
+        )
+    return result
 
 
 @router.get("/providers")

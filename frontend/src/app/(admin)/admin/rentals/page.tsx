@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { Building2, CalendarCheck2, Car, Gavel, IndianRupee } from "lucide-react";
+import { Building2, CalendarCheck2, Car, Gavel, IndianRupee, MapPin } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/Card";
 import { AdminRentalsApplicationsTab } from "@/components/rental/AdminRentalsApplicationsTab";
+import { AdminRentalsCitiesTab } from "@/components/rental/AdminRentalsCitiesTab";
 import {
   AdminRentalsBookingsTab,
   AdminRentalsSettingsTab,
@@ -12,7 +13,7 @@ import {
 import { useAdminRentalAnalytics } from "@/hooks/useRentals";
 import { formatINR } from "@/lib/utils";
 
-type TabId = "partners" | "vehicles" | "bookings" | "settings";
+type TabId = "partners" | "vehicles" | "bookings" | "cities" | "settings";
 
 export default function AdminRentalsPage() {
   const [tab, setTab] = React.useState<TabId>("partners");
@@ -121,6 +122,7 @@ export default function AdminRentalsPage() {
           { id: "partners", label: "Applications & Partners", icon: Building2 },
           { id: "vehicles", label: "Fleet & Photo Moderation", icon: Car },
           { id: "bookings", label: "Bookings & Disputes", icon: CalendarCheck2 },
+          { id: "cities", label: "Operational Cities", icon: MapPin },
           { id: "settings", label: "Marketplace Policies", icon: Gavel },
         ].map((item) => {
           const Icon = item.icon;
@@ -146,6 +148,7 @@ export default function AdminRentalsPage() {
       {tab === "partners" && <AdminRentalsApplicationsTab />}
       {tab === "vehicles" && <AdminRentalsVehiclesTab />}
       {tab === "bookings" && <AdminRentalsBookingsTab />}
+      {tab === "cities" && <AdminRentalsCitiesTab />}
       {tab === "settings" && <AdminRentalsSettingsTab />}
     </div>
   );

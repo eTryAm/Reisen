@@ -35,7 +35,12 @@ const DOC_SLOTS: Array<{ type: string; label: string; required?: boolean }> = [
 ];
 
 export default function ProviderApplyPage() {
-  const { data: cities = [] } = useRentalCities();
+  const {
+    data: cities = [],
+    isLoading: citiesLoading,
+    isError: citiesError,
+    refetch: refetchCities,
+  } = useRentalCities();
   const applyMut = useApplyProvider();
   const uploadDocMut = useUploadApplicationDocument();
 
@@ -431,17 +436,43 @@ export default function ProviderApplyPage() {
                     </label>
                     <select
                       required
+                      disabled={citiesLoading}
                       value={primaryCityId}
                       onChange={(e) => setPrimaryCityId(e.target.value)}
-                      className="h-10 w-full rounded-lg border border-surface-border bg-surface-primary px-3 text-sm"
+                      className="h-10 w-full rounded-lg border border-surface-border bg-surface-primary px-3 text-sm disabled:opacity-60"
                     >
-                      <option value="">Select primary operational city</option>
+                      <option value="">
+                        {citiesLoading
+                          ? "Loading operational cities..."
+                          : citiesError
+                          ? "Unable to load cities — click Retry below"
+                          : cities.length === 0
+                          ? "No operational cities active yet"
+                          : "Select primary operational city"}
+                      </option>
                       {cities.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}, {c.state}
                         </option>
                       ))}
                     </select>
+                    {citiesError ? (
+                      <p className="text-xs text-red-600 flex items-center gap-2">
+                        <span>Could not reach server for cities.</span>
+                        <button
+                          type="button"
+                          onClick={() => refetchCities()}
+                          className="font-semibold underline hover:text-red-800"
+                        >
+                          Retry
+                        </button>
+                      </p>
+                    ) : !citiesLoading && cities.length === 0 ? (
+                      <p className="text-xs text-amber-700">
+                        No operational cities are authorized yet. An administrator can launch a
+                        city in Admin Console → Rent a Car → Operational Cities (or Cities).
+                      </p>
+                    ) : null}
                   </div>
 
                   <div className="sm:col-span-2">
