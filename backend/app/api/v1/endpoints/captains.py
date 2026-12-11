@@ -393,12 +393,21 @@ def _matches_allowed_magic_bytes(content: bytes) -> bool:
     return _detect_magic_mime(content) is not None
 
 
+DEFAULT_NO_LICENSE_SANCTION = "SELF_DECLARED_SOLE_RESPONSIBILITY"
+DEFAULT_NO_LICENSE_STATEMENT = (
+    "I confirm that I am proceeding without providing a Driving Licence. I understand that operating "
+    "a vehicle without a valid Driving Licence carries full legal and regulatory obligations under "
+    "applicable motor vehicle laws, and I accept sole personal legal, civil, financial, and regulatory "
+    "responsibility for any incident, violation, penalty, injury, or third-party claim arising from my "
+    "operations, holding Reisen Mobility completely free of liability."
+)
+
 CAPTAIN_KYC_DECLARATION_TEXT = (
     "I hereby declare and affirm that the Aadhaar Card (Front and Back) uploaded by me is genuine, "
     "accurate, and legally belongs to me. I acknowledge that under the Motor Vehicles Act, 1988, "
     "operating any regulated motor vehicle requires valid authorization/licensing. Having explicitly "
-    "declared whether I hold a Driving Licence and truthfully submitted any no-licence sanction and "
-    "written statement, I assume full and sole personal legal, regulatory, traffic challan, civil, "
+    "declared whether I hold a Driving Licence or accepted the no-licence sole-responsibility declaration, "
+    "I assume full and sole personal legal, regulatory, traffic challan, civil, "
     "and criminal responsibility for any accident, injury, third-party claim, violation, or dispute "
     "arising from my vehicle or ride operations, and I irrevocably indemnify and hold harmless "
     "Reisen Mobility, its operators, and officers against all claims, damages, or legal proceedings."
@@ -587,7 +596,7 @@ async def save_my_kyc_declaration(
     current_user: User = Depends(require_captain),
     db: AsyncSession = Depends(get_db),
 ):
-    """Save Captain Driving Licence toggle, optional no-licence sanction/statement, and mandatory legal declaration."""
+    """Save Captain Driving Licence toggle, optional no-licence declaration, and mandatory legal declaration."""
     if not payload.kyc_declaration_accepted:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -595,15 +604,16 @@ async def save_my_kyc_declaration(
         )
 
     if not payload.has_driving_license:
-        if not payload.no_license_sanction or len(payload.no_license_sanction.strip()) < 3:
+        # Accept either the required checkbox (`no_license_declaration_accepted=True`) or a legacy
+        # full written statement when `no_license_declaration_accepted` is omitted (`None`).
+        has_legacy_written_statement = (
+            payload.no_license_declaration_accepted is None
+            and bool(payload.no_license_statement and len(payload.no_license_statement.strip()) >= 15)
+        )
+        if not payload.no_license_declaration_accepted and not has_legacy_written_statement:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Please provide your sanction / exemption / licence application reference.",
-            )
-        if not payload.no_license_statement or len(payload.no_license_statement.strip()) < 15:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Please enter a written statement (minimum 15 characters) explaining why you do not hold a Driving Licence.",
+                detail="You must tick the required No Driving Licence sole-responsibility declaration checkbox to proceed.",
             )
 
     captain = await _get_captain(current_user, db)
@@ -615,8 +625,16 @@ async def save_my_kyc_declaration(
         captain.no_license_sanction = None
         captain.no_license_statement = None
     else:
-        captain.no_license_sanction = payload.no_license_sanction.strip()[:255] if payload.no_license_sanction else None
-        captain.no_license_statement = payload.no_license_statement.strip()[:1500] if payload.no_license_statement else None
+        captain.no_license_sanction = (
+            payload.no_license_sanction.strip()[:255]
+            if payload.no_license_sanction
+            else DEFAULT_NO_LICENSE_SANCTION
+        )
+        captain.no_license_statement = (
+            payload.no_license_statement.strip()[:1500]
+            if payload.no_license_statement
+            else DEFAULT_NO_LICENSE_STATEMENT
+        )
 
     captain.kyc_declaration_accepted = True
     captain.kyc_declaration_text = CAPTAIN_KYC_DECLARATION_TEXT

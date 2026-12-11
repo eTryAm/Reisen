@@ -86,6 +86,7 @@ class CaptainKycDeclarationRequest(BaseModel):
     has_driving_license: bool = True
     no_license_sanction: Optional[str] = Field(None, max_length=255)
     no_license_statement: Optional[str] = Field(None, max_length=1500)
+    no_license_declaration_accepted: Optional[bool] = None
     kyc_declaration_accepted: bool = False
 
     @field_validator("no_license_sanction", "no_license_statement")

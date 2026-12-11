@@ -428,6 +428,7 @@ export function useSaveCaptainKycDeclaration() {
       has_driving_license: boolean;
       no_license_sanction?: string | null;
       no_license_statement?: string | null;
+      no_license_declaration_accepted?: boolean;
       kyc_declaration_accepted: boolean;
     }) => apiClient.put<CaptainDetail>("/captains/me/kyc-declaration", payload),
     onSuccess: (updated) => {

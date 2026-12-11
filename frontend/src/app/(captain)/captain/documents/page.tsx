@@ -102,8 +102,11 @@ const statusConfig: Record<
   rejected: { label: "Rejected", variant: "error" },
 };
 
+const DEFAULT_NO_LICENSE_STATEMENT =
+  "I confirm that I am proceeding without providing a Driving Licence. I understand that operating a vehicle without a valid Driving Licence carries full legal and regulatory obligations under applicable motor vehicle laws, and I accept sole personal legal, civil, financial, and regulatory responsibility for any incident, violation, penalty, injury, or third-party claim arising from my operations, holding Reisen Mobility completely free of liability.";
+
 const DECLARATION_STATEMENT =
-  "I hereby declare and affirm that the Aadhaar Card (Front and Back) uploaded by me is genuine, accurate, and legally belongs to me. I acknowledge that under the Motor Vehicles Act, 1988, operating any regulated motor vehicle requires valid authorization/licensing. Having explicitly declared whether I hold a Driving Licence and truthfully submitted any no-licence sanction and written statement, I assume full and sole personal legal, regulatory, traffic challan, civil, and criminal responsibility for any accident, injury, third-party claim, violation, or dispute arising from my vehicle or ride operations, and I irrevocably indemnify and hold harmless Reisen Mobility, its operators, and officers against all claims, damages, or legal proceedings.";
+  "I hereby declare and affirm that the Aadhaar Card (Front and Back) uploaded by me is genuine, accurate, and legally belongs to me. I acknowledge that under the Motor Vehicles Act, 1988, operating any regulated motor vehicle requires valid authorization/licensing. Having explicitly declared whether I hold a Driving Licence or accepted the no-licence sole-responsibility declaration, I assume full and sole personal legal, regulatory, traffic challan, civil, and criminal responsibility for any accident, injury, third-party claim, violation, or dispute arising from my vehicle or ride operations, and I irrevocably indemnify and hold harmless Reisen Mobility, its operators, and officers against all claims, damages, or legal proceedings.";
 
 function DocumentSlotCard({
   slot,
@@ -211,10 +214,9 @@ export default function CaptainDocumentsPage() {
   const [activeDocType, setActiveDocType] = React.useState<string | null>(null);
   const [showOptional, setShowOptional] = React.useState(false);
 
-  // License opt-out + sanction + statement + legal indemnity declaration
+  // License opt-out + no-licence responsibility checkbox + legal indemnity declaration
   const [hasLicense, setHasLicense] = React.useState(true);
-  const [sanctionText, setSanctionText] = React.useState("");
-  const [statementText, setStatementText] = React.useState("");
+  const [noLicenseResponsibilityChecked, setNoLicenseResponsibilityChecked] = React.useState(false);
   const [declarationChecked, setDeclarationChecked] = React.useState(false);
 
   // Inline Preview state
@@ -229,8 +231,10 @@ export default function CaptainDocumentsPage() {
     const p = profileQuery.data;
     if (!p) return;
     setHasLicense(p.has_driving_license ?? true);
-    setSanctionText(p.no_license_sanction || "");
-    setStatementText(p.no_license_statement || "");
+    setNoLicenseResponsibilityChecked(
+      p.has_driving_license === false &&
+        Boolean(p.no_license_statement || p.kyc_declaration_accepted)
+    );
     setDeclarationChecked(Boolean(p.kyc_declaration_accepted));
   }, [profileQuery.data]);
 
@@ -288,12 +292,21 @@ export default function CaptainDocumentsPage() {
     }
   };
 
+  const activeNoLicenseStatement =
+    profileQuery.data?.has_driving_license === false && profileQuery.data?.no_license_statement
+      ? profileQuery.data.no_license_statement
+      : DEFAULT_NO_LICENSE_STATEMENT;
+
   const handleSaveDeclaration = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasLicense && !noLicenseResponsibilityChecked) {
+      return;
+    }
     await saveDeclaration.mutateAsync({
       has_driving_license: hasLicense,
-      no_license_sanction: hasLicense ? null : sanctionText.trim(),
-      no_license_statement: hasLicense ? null : statementText.trim(),
+      no_license_sanction: hasLicense ? null : "SELF_DECLARED_SOLE_RESPONSIBILITY",
+      no_license_statement: hasLicense ? null : activeNoLicenseStatement,
+      no_license_declaration_accepted: hasLicense ? false : noLicenseResponsibilityChecked,
       kyc_declaration_accepted: declarationChecked,
     });
   };
@@ -344,15 +357,14 @@ export default function CaptainDocumentsPage() {
     ? dlFrontOk
     : Boolean(
         profileQuery.data?.has_driving_license === false &&
-          profileQuery.data?.no_license_sanction &&
-          profileQuery.data?.no_license_statement
+          profileQuery.data?.no_license_statement &&
+          profileQuery.data?.kyc_declaration_accepted
       );
   const declAccepted = Boolean(profileQuery.data?.kyc_declaration_accepted);
   const allReady = aadhaarFrontOk && aadhaarBackOk && licenceSectionOk && declAccepted;
 
   const canSubmitDeclaration =
-    declarationChecked &&
-    (hasLicense || (sanctionText.trim().length >= 3 && statementText.trim().length >= 15));
+    declarationChecked && (hasLicense || noLicenseResponsibilityChecked);
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -362,7 +374,7 @@ export default function CaptainDocumentsPage() {
             Captain KYC &amp; Declaration
           </h1>
           <p className="mt-1 text-sm text-text-secondary">
-            Upload Aadhaar Card (Front &amp; Back) and either Driving Licence or your official No-Licence sanction, statement &amp; legal declaration.
+            Upload Aadhaar Card (Front &amp; Back) and either Driving Licence or confirm the No-Licence sole-responsibility declaration.
           </p>
         </div>
 
@@ -509,33 +521,30 @@ export default function CaptainDocumentsPage() {
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base text-amber-950">
                 <ShieldAlert className="h-5 w-5 text-amber-600" />
-                No Driving Licence — Provide Sanction &amp; Statement
+                No Driving Licence — Sole Responsibility Declaration
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <p className="text-xs leading-relaxed text-amber-900">
-                If you do not currently have a Driving Licence upload, you must provide your valid sanction/application reference, write a clear truthful statement, and sign the legal indemnity declaration below.
+                Proceeding without a Driving Licence upload requires accepting the official responsibility statement below. Tick the required checkbox to confirm.
               </p>
-              <Input
-                label="Your Sanction / Exemption / Application Reference *"
-                placeholder="e.g. Learner's Licence No., Applied DL Ref, or City/Vehicle Sanction"
-                value={sanctionText}
-                onChange={(e) => setSanctionText(e.target.value)}
-                required
-              />
-              <div className="space-y-1.5">
-                <label className="block text-sm font-medium text-text-primary">
-                  Your Written Statement *
-                </label>
-                <textarea
-                  rows={3}
-                  value={statementText}
-                  onChange={(e) => setStatementText(e.target.value)}
-                  placeholder="Write your clear statement explaining your licence status / authorization (minimum 15 characters)..."
-                  className="w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-text-primary focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-                  required
-                />
+              <div className="rounded-xl border border-amber-200 bg-white p-4 text-xs leading-relaxed text-text-secondary">
+                {activeNoLicenseStatement}
               </div>
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-amber-300 bg-white p-3.5 text-sm font-medium text-text-primary">
+                <input
+                  type="checkbox"
+                  form="kyc-declaration-form"
+                  checked={noLicenseResponsibilityChecked}
+                  onChange={(e) => setNoLicenseResponsibilityChecked(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-amber-500 text-brand-500 focus:ring-brand-500"
+                  required={!hasLicense}
+                  aria-required={!hasLicense}
+                />
+                <span>
+                  I acknowledge and confirm that I am solely responsible if I operate without providing a Driving Licence. <span className="text-red-600">*</span>
+                </span>
+              </label>
             </CardContent>
           </Card>
         )}
@@ -550,7 +559,7 @@ export default function CaptainDocumentsPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleSaveDeclaration} className="space-y-4">
+          <form id="kyc-declaration-form" onSubmit={handleSaveDeclaration} className="space-y-4">
             <div className="rounded-xl border border-surface-border bg-surface-secondary p-4 text-xs leading-relaxed text-text-secondary">
               {DECLARATION_STATEMENT}
             </div>
@@ -564,7 +573,7 @@ export default function CaptainDocumentsPage() {
                 required
               />
               <span>
-                I have read and accept the above declaration. I confirm my Aadhaar documents{!hasLicense ? ", sanction, and statement" : " and Driving Licence"} are genuine, and I take sole personal responsibility so Reisen Mobility faces zero liability if any incident occurs.
+                I have read and accept the above declaration. I confirm my Aadhaar documents{!hasLicense ? " and no-licence sole-responsibility declaration" : " and Driving Licence"} are genuine, and I take sole personal responsibility so Reisen Mobility faces zero liability if any incident occurs.
               </span>
             </label>
 

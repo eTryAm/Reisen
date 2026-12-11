@@ -45,6 +45,15 @@ function getDocumentByType(cap: Captain | null | undefined, docType: string) {
   return cap?.documents?.find((d) => d.document_type === docType) ?? null;
 }
 
+/** Format internal no-licence sanction codes for admin review modals. */
+function formatNoLicenseStatus(sanction?: string | null): string {
+  if (!sanction) return "Not provided";
+  if (sanction === "SELF_DECLARED_SOLE_RESPONSIBILITY") {
+    return "Self-Declared Sole Responsibility";
+  }
+  return sanction;
+}
+
 function formatFileSize(bytes?: number | null): string | null {
   if (!bytes || bytes <= 0) return null;
   if (bytes < 1024) return `${bytes} B`;
@@ -550,9 +559,9 @@ export default function AdminCaptainsPage() {
                 approveTarget.no_license_sanction && (
                   <p className="text-text-secondary pt-1">
                     <span className="font-semibold text-text-primary">
-                      No-Licence Sanction:
+                      No-Licence Declaration:
                     </span>{" "}
-                    {approveTarget.no_license_sanction}
+                    {formatNoLicenseStatus(approveTarget.no_license_sanction)}
                   </p>
                 )}
             </div>
@@ -865,11 +874,11 @@ export default function AdminCaptainsPage() {
                     Captain selected &ldquo;Don&apos;t have Driving Licence&rdquo;
                   </p>
                   <p>
-                    <span className="font-semibold">Sanction / Reference:</span>{" "}
-                    {viewTarget.no_license_sanction || "Not provided"}
+                    <span className="font-semibold">Declaration Status:</span>{" "}
+                    {formatNoLicenseStatus(viewTarget.no_license_sanction)}
                   </p>
                   <p>
-                    <span className="font-semibold">Written Statement:</span>{" "}
+                    <span className="font-semibold">Responsibility Statement:</span>{" "}
                     {viewTarget.no_license_statement || "Not provided"}
                   </p>
                 </div>

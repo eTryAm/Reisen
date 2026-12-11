@@ -1233,36 +1233,33 @@ async def test_captain_aadhaar_declaration_and_db_document_streaming(client, tes
         )
         assert bad_unchecked.status_code == 400
 
-        bad_missing_sanction = await client.put(
+        bad_missing_checkbox = await client.put(
             "/api/v1/captains/me/kyc-declaration",
             json={
                 "has_driving_license": False,
-                "no_license_sanction": " ",
-                "no_license_statement": "Applied for permanent licence and operating under valid learner sanction.",
+                "no_license_declaration_accepted": False,
                 "kyc_declaration_accepted": True,
             },
             headers=cap_headers,
         )
-        assert bad_missing_sanction.status_code == 422
+        assert bad_missing_checkbox.status_code == 422
 
-        bad_short_statement = await client.put(
+        bad_missing_statement_and_checkbox = await client.put(
             "/api/v1/captains/me/kyc-declaration",
             json={
                 "has_driving_license": False,
-                "no_license_sanction": "RTO-DL-APP-2026-991",
                 "no_license_statement": "too short",
                 "kyc_declaration_accepted": True,
             },
             headers=cap_headers,
         )
-        assert bad_short_statement.status_code == 422
+        assert bad_missing_statement_and_checkbox.status_code == 422
 
         ok_decl = await client.put(
             "/api/v1/captains/me/kyc-declaration",
             json={
                 "has_driving_license": False,
-                "no_license_sanction": "RTO-DL-APP-2026-991",
-                "no_license_statement": "Applied for permanent two-wheeler licence; operating low-speed EV bike strictly as per local exemption.",
+                "no_license_declaration_accepted": True,
                 "kyc_declaration_accepted": True,
             },
             headers=cap_headers,
@@ -1270,7 +1267,8 @@ async def test_captain_aadhaar_declaration_and_db_document_streaming(client, tes
         assert ok_decl.status_code == 200, ok_decl.text
         decl_json = ok_decl.json()
         assert decl_json["has_driving_license"] is False
-        assert decl_json["no_license_sanction"] == "RTO-DL-APP-2026-991"
+        assert decl_json["no_license_sanction"] == "SELF_DECLARED_SOLE_RESPONSIBILITY"
+        assert "sole personal" in (decl_json["no_license_statement"] or "").lower()
         assert decl_json["kyc_declaration_accepted"] is True
         assert decl_json["kyc_declaration_accepted_at"] is not None
         assert decl_json["kyc_declaration_text"]
@@ -1281,7 +1279,8 @@ async def test_captain_aadhaar_declaration_and_db_document_streaming(client, tes
         assert admin_list.status_code == 200
         target = next(c for c in admin_list.json() if c["id"] == str(captain_id))
         assert target["has_driving_license"] is False
-        assert target["no_license_sanction"] == "RTO-DL-APP-2026-991"
+        assert target["no_license_sanction"] == "SELF_DECLARED_SOLE_RESPONSIBILITY"
+        assert "sole personal" in (target["no_license_statement"] or "").lower()
         assert target["kyc_declaration_accepted"] is True
         assert target["kyc_complete"] is True
         assert {d["document_type"] for d in target["documents"]} == {
