@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { apiClient } from "@/lib/api-client";
+import { isCaptainHostname } from "@/lib/captain-routing";
 import { useAuthStore } from "@/store/authStore";
 import {
   AdminLoginPayload,
@@ -343,6 +344,7 @@ export function useLogout() {
   const logout = useAuthStore((s) => s.logout);
 
   return async () => {
+    const currentUserType = useAuthStore.getState().userType;
     const refreshToken = apiClient.getRefreshToken();
     if (refreshToken) {
       try {
@@ -354,6 +356,8 @@ export function useLogout() {
     logout();
     queryClient.clear();
     toast.info("Signed out");
-    router.push("/");
+    const onCaptainHost =
+      typeof window !== "undefined" && isCaptainHostname(window.location.hostname);
+    router.push(currentUserType === "captain" || onCaptainHost ? "/auth/captain" : "/");
   };
 }
