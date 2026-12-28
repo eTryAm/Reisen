@@ -242,7 +242,7 @@ describe("Digital Asset Links per-host handler", () => {
         assert.equal(res.headers.get("x-robots-tag"), robots);
       }
 
-      for (const method of ["POST", "DELETE"]) {
+      for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
         const res = middleware(
           makeRequest(host, "/.well-known/assetlinks.json", {}, method)
         );
@@ -254,6 +254,9 @@ describe("Digital Asset Links per-host handler", () => {
         assert.equal(res.headers.get("x-content-type-options"), "nosniff");
         assert.equal(res.headers.get("x-robots-tag"), robots);
         assert.equal(res.headers.get("location"), null);
+        const text = await res.text();
+        assert.equal(text.includes(FP_CUSTOMER_A), false);
+        assert.equal(text.includes(FP_CAPTAIN_A), false);
       }
     }
   });
@@ -303,7 +306,10 @@ describe("Digital Asset Links per-host handler", () => {
       assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
       assert.equal(res.headers.get("cache-control"), "no-store");
       assert.equal(res.headers.get("vary"), "Host");
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff");
       assert.equal(res.headers.get("location"), null);
+      const text = await res.text();
+      assert.equal(text.includes(FP_CUSTOMER_A), false);
     }
   });
 
@@ -314,6 +320,7 @@ describe("Digital Asset Links per-host handler", () => {
     const badHosts = [
       "example.com",
       "localhost:3000",
+      "reisen-preview.vercel.app",
       "evil.reisen.youthempowerment.in",
       "reisen.youthempowerment.in, evil.com",
       "reisen.youthempowerment.in@evil.com",
@@ -330,6 +337,7 @@ describe("Digital Asset Links per-host handler", () => {
       assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
       assert.equal(res.headers.get("cache-control"), "no-store");
       assert.equal(res.headers.get("vary"), "Host");
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff");
       const text = await res.text();
       assert.equal(text.includes(FP_CUSTOMER_A), false);
       assert.equal(text.includes(FP_CAPTAIN_A), false);
@@ -345,9 +353,11 @@ describe("Digital Asset Links per-host handler", () => {
     );
     assert.equal(capRoot.headers.get("x-robots-tag"), "noindex, nofollow");
 
-    const custRoot = middleware(makeRequest("reisen.youthempowerment.in", "/"));
-    assert.equal(custRoot.status, 200);
-    assert.equal(custRoot.headers.get("x-middleware-next"), "1");
-    assert.equal(custRoot.headers.get("x-robots-tag"), null);
+    for (const custPath of ["/", "/ride"]) {
+      const custRes = middleware(makeRequest("reisen.youthempowerment.in", custPath));
+      assert.equal(custRes.status, 200);
+      assert.equal(custRes.headers.get("x-middleware-next"), "1");
+      assert.equal(custRes.headers.get("x-robots-tag"), null);
+    }
   });
 });
