@@ -1219,14 +1219,14 @@ export default function PassengerRidePage() {
   );
 
   return (
-    <div className="page-container py-4 sm:py-6">
-      <div className="grid gap-5 lg:grid-cols-12">
+    <div className="page-container py-3 sm:py-6">
+      <div className="grid grid-cols-1 gap-3 sm:gap-5 lg:grid-cols-12">
         {/* Booking Controls or Active Ride Status (below map on mobile, left on desktop) */}
-        <div className="order-2 space-y-4 lg:order-1 lg:col-span-5">
+        <div className="order-2 min-w-0 space-y-4 lg:order-1 lg:col-span-5">
           {/* Active Ride Status Card */}
           {activeRide ? (
-            <Card className="border-2 border-brand-400 shadow-hover animate-slide-up">
-              <CardHeader className="pb-3">
+            <Card className="min-w-0 border-2 border-brand-400 shadow-hover animate-slide-up">
+              <CardHeader className="p-4 pb-3 sm:p-6 sm:pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <div className="flex h-9 w-11 items-center justify-center rounded-lg bg-brand-50">
@@ -1268,7 +1268,7 @@ export default function PassengerRidePage() {
                 )}
               </CardHeader>
 
-              <CardContent className="space-y-4">
+              <CardContent className="space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
                 {/* 4-Stage Ride Timeline */}
                 {(() => {
                   const stageMap: Record<string, number> = {
@@ -1411,24 +1411,24 @@ export default function PassengerRidePage() {
                 )}
 
                 <div className="space-y-2.5 rounded-xl bg-surface-secondary p-4 text-sm">
-                  <div className="flex items-start gap-2.5">
+                  <div className="flex min-w-0 items-start gap-2.5">
                     <Navigation className="mt-0.5 h-4 w-4 shrink-0 text-status-success" />
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <p className="text-[11px] font-semibold uppercase text-text-muted">
                         Pickup
                       </p>
-                      <p className="font-medium text-text-primary">
+                      <p className="break-words font-medium text-text-primary">
                         {activeRide.pickup_address}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-start gap-2.5">
+                  <div className="flex min-w-0 items-start gap-2.5">
                     <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <p className="text-[11px] font-semibold uppercase text-text-muted">
                         Destination
                       </p>
-                      <p className="font-medium text-text-primary">
+                      <p className="break-words font-medium text-text-primary">
                         {activeRide.destination_address}
                       </p>
                     </div>
@@ -1483,11 +1483,11 @@ export default function PassengerRidePage() {
           ) : (
             <>
               {/* Location Selection Card */}
-              <Card>
-                <CardHeader className="pb-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <CardTitle className="text-xl font-bold">
+              <Card className="min-w-0 rounded-2xl">
+                <CardHeader className="p-4 pb-3 sm:p-6 sm:pb-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <CardTitle className="text-lg font-bold sm:text-xl">
                         Book a Bike Ride
                       </CardTitle>
                       <p className="mt-0.5 text-xs text-text-secondary">
@@ -1499,7 +1499,10 @@ export default function PassengerRidePage() {
                         value={selectedCity?.slug || selectedCitySlug}
                         onChange={(e) => handleQuickCityJump(e.target.value)}
                         aria-label="Select active city"
-                        className="h-8 rounded-lg border border-surface-border bg-surface-secondary px-2.5 text-xs font-semibold text-text-primary focus-ring"
+                        className={cn(
+                          "h-8 shrink-0 rounded-lg border border-surface-border bg-surface-secondary px-2.5 text-xs font-semibold text-text-primary focus-ring",
+                          activeCities.length > 1 && activeCities.length <= 8 && "hidden sm:block"
+                        )}
                       >
                         {activeCities.map((c) => (
                           <option key={c.id} value={c.slug}>
@@ -1511,7 +1514,7 @@ export default function PassengerRidePage() {
                   </div>
 
                   {activeCities.length > 1 && activeCities.length <= 8 && (
-                    <div className="flex flex-wrap gap-1.5 pt-2">
+                    <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pt-2 sm:flex-wrap">
                       {activeCities.map((c) => {
                         const isSelected =
                           selectedCity?.id === c.id || selectedCitySlug === c.slug;
@@ -1519,9 +1522,10 @@ export default function PassengerRidePage() {
                           <button
                             key={c.id}
                             type="button"
+                            aria-pressed={isSelected}
                             onClick={() => handleQuickCityJump(c.slug)}
                             className={cn(
-                              "rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                              "shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors",
                               isSelected
                                 ? "border-brand-500 bg-brand-500 text-white"
                                 : "border-surface-border bg-surface-secondary text-text-secondary hover:border-brand-300 hover:text-text-primary"
@@ -1535,7 +1539,7 @@ export default function PassengerRidePage() {
                   )}
                 </CardHeader>
 
-                <CardContent className="space-y-4">
+                <CardContent className="space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
                   {!citiesQuery.isLoading && activeCities.length === 0 && (
                     <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
                       <p className="font-semibold">
@@ -1554,12 +1558,12 @@ export default function PassengerRidePage() {
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
                         Area in {selectedCity?.name || "City"} (Scopes nearby search)
                       </p>
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto sm:flex-wrap">
                         <button
                           type="button"
                           onClick={() => handleSelectAreaZone(null)}
                           className={cn(
-                            "rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                            "shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
                             !selectedZoneId
                               ? "border-slate-900 bg-slate-900 text-white"
                               : "border-surface-border bg-white text-text-secondary hover:border-brand-300"
@@ -1576,7 +1580,7 @@ export default function PassengerRidePage() {
                               type="button"
                               onClick={() => handleSelectAreaZone(z)}
                               className={cn(
-                                "rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                                "shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
                                 active
                                   ? "border-brand-500 bg-brand-500 text-white"
                                   : "border-surface-border bg-white text-text-secondary hover:border-brand-300"
@@ -1591,7 +1595,12 @@ export default function PassengerRidePage() {
                   )}
 
                   {/* Rapido-style Connected Pickup -> Drop Card */}
-                  <div className="relative rounded-2xl border border-surface-border bg-surface-secondary/50 p-3 pr-11">
+                  <div
+                    className={cn(
+                      "relative min-w-0 rounded-2xl border border-surface-border bg-surface-secondary/50 p-2.5 sm:p-3",
+                      (pickupText || destText) && "pr-10 sm:pr-11"
+                    )}
+                  >
                     {/* Swap Button */}
                     {(pickupText || destText) && (
                       <button
@@ -1599,7 +1608,7 @@ export default function PassengerRidePage() {
                         onClick={handleSwapPickupAndDest}
                         title="Swap pickup and destination"
                         aria-label="Swap pickup and destination"
-                        className="absolute right-2.5 top-1/2 z-10 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-surface-border bg-white text-text-secondary shadow-sm transition-colors hover:border-brand-400 hover:text-brand-600"
+                        className="absolute right-2 top-1/2 z-10 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-surface-border bg-white text-text-secondary shadow-sm transition-colors hover:border-brand-400 hover:text-brand-600 sm:right-2.5 sm:h-8 sm:w-8"
                       >
                         <ArrowUpDown className="h-3.5 w-3.5" />
                       </button>
@@ -1645,7 +1654,7 @@ export default function PassengerRidePage() {
                         biasOrigin={biasOrigin}
                         selectedAreaName={selectedAreaZone?.main_text || selectedCity?.name}
                         pinButtonLabel="Pin"
-                        className="bg-white"
+                        className="h-10 bg-white text-base sm:text-sm"
                       />
 
                       <div className="border-t border-dashed border-surface-border" />
@@ -1686,7 +1695,7 @@ export default function PassengerRidePage() {
                         biasOrigin={biasOrigin}
                         selectedAreaName={selectedAreaZone?.main_text || selectedCity?.name}
                         pinButtonLabel="Pick on Map"
-                        className="h-11 bg-white text-sm font-medium shadow-sm"
+                        className="h-11 bg-white text-base font-medium shadow-sm sm:text-sm"
                       />
                     </div>
                   </div>
@@ -1717,13 +1726,13 @@ export default function PassengerRidePage() {
                             });
                             setDestText(homePlace.address);
                           }}
-                          className="flex items-center gap-2.5 rounded-xl border border-surface-border bg-surface-primary p-3 text-left transition-colors hover:border-brand-300 hover:bg-brand-50/40"
+                          className="flex min-w-0 items-center gap-2.5 rounded-xl border border-surface-border bg-surface-primary p-3 text-left transition-colors hover:border-brand-300 hover:bg-brand-50/40"
                         >
                           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
                             <Home className="h-4 w-4" />
                           </div>
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-text-primary">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-text-primary">
                               Home
                             </p>
                             <p className="truncate text-xs text-text-muted">
@@ -1734,9 +1743,10 @@ export default function PassengerRidePage() {
                       ) : (
                         <Link
                           href="/profile#saved-places"
-                          className="flex items-center gap-2 rounded-xl border border-dashed border-surface-border p-3 text-xs font-semibold text-text-secondary hover:border-brand-300 hover:text-brand-600"
+                          className="flex min-w-0 items-center gap-2 rounded-xl border border-dashed border-surface-border p-3 text-xs font-semibold text-text-secondary hover:border-brand-300 hover:text-brand-600"
                         >
-                          <Home className="h-4 w-4" />+ Set Home
+                          <Home className="h-4 w-4 shrink-0" />
+                          <span className="truncate">+ Set Home</span>
                         </Link>
                       )}
 
@@ -1751,13 +1761,13 @@ export default function PassengerRidePage() {
                             });
                             setDestText(workPlace.address);
                           }}
-                          className="flex items-center gap-2.5 rounded-xl border border-surface-border bg-surface-primary p-3 text-left transition-colors hover:border-brand-300 hover:bg-brand-50/40"
+                          className="flex min-w-0 items-center gap-2.5 rounded-xl border border-surface-border bg-surface-primary p-3 text-left transition-colors hover:border-brand-300 hover:bg-brand-50/40"
                         >
                           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
                             <Briefcase className="h-4 w-4" />
                           </div>
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-text-primary">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-text-primary">
                               Work
                             </p>
                             <p className="truncate text-xs text-text-muted">
@@ -1768,9 +1778,10 @@ export default function PassengerRidePage() {
                       ) : (
                         <Link
                           href="/profile#saved-places"
-                          className="flex items-center gap-2 rounded-xl border border-dashed border-surface-border p-3 text-xs font-semibold text-text-secondary hover:border-brand-300 hover:text-brand-600"
+                          className="flex min-w-0 items-center gap-2 rounded-xl border border-dashed border-surface-border p-3 text-xs font-semibold text-text-secondary hover:border-brand-300 hover:text-brand-600"
                         >
-                          <Briefcase className="h-4 w-4" />+ Set Work
+                          <Briefcase className="h-4 w-4 shrink-0" />
+                          <span className="truncate">+ Set Work</span>
                         </Link>
                       )}
                     </div>
@@ -1801,11 +1812,11 @@ export default function PassengerRidePage() {
 
                   {/* Recent Searches List */}
                   {recentSearches.length > 0 && (
-                    <div className="space-y-2 pt-1">
+                    <div className="min-w-0 space-y-2 pt-1">
                       <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">
                         Recent Searches
                       </p>
-                      <div className="divide-y divide-surface-border rounded-xl border border-surface-border">
+                      <div className="min-w-0 divide-y divide-surface-border overflow-hidden rounded-xl border border-surface-border">
                         {recentSearches.slice(0, 4).map((item) => (
                           <button
                             key={item.id}
@@ -1818,10 +1829,10 @@ export default function PassengerRidePage() {
                               });
                               setDestText(item.formatted_address);
                             }}
-                            className="flex w-full items-start gap-3 p-3 text-left transition-colors hover:bg-surface-secondary"
+                            className="flex w-full min-w-0 items-start gap-3 p-3 text-left transition-colors hover:bg-surface-secondary"
                           >
                             <Clock className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" />
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <p className="truncate text-sm font-medium text-text-primary">
                                 {item.query_text}
                               </p>
@@ -1841,13 +1852,13 @@ export default function PassengerRidePage() {
               {pickupPoint && destPoint && (
                 <Card
                   className={cn(
-                    "animate-slide-up",
+                    "min-w-0 rounded-2xl animate-slide-up",
                     multiEstimate && !multiEstimate.is_serviceable
                       ? "border-amber-300 bg-amber-50/50"
                       : "border-brand-200 bg-brand-50/20"
                   )}
                 >
-                  <CardHeader className="pb-3">
+                  <CardHeader className="p-4 pb-3 sm:p-6 sm:pb-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <CardTitle className="flex items-center gap-2 text-base">
                         <Bike className="h-5 w-5 text-brand-500" />
@@ -1876,7 +1887,7 @@ export default function PassengerRidePage() {
                     </div>
                   </CardHeader>
 
-                  <CardContent className="space-y-4">
+                  <CardContent className="space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
                     {multiEstimateMutation.isPending &&
                     !multiEstimate &&
                     !routeError ? (
@@ -2056,7 +2067,7 @@ export default function PassengerRidePage() {
         </div>
 
         {/* Interactive OpenStreetMap / Leaflet Map (top on mobile, right on desktop) */}
-        <div className="order-1 lg:order-2 lg:col-span-7">
+        <div className="order-1 min-w-0 lg:order-2 lg:col-span-7">
           <PassengerRideMap
             cityNameOrSlug={selectedCity?.slug || selectedCitySlug}
             zones={zonesQuery.data ?? []}

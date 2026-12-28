@@ -72,15 +72,15 @@ export function PassengerShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-surface-secondary pb-16 md:pb-0">
+    <div className="flex min-h-screen w-full max-w-full flex-col overflow-x-clip bg-surface-secondary pb-16 md:pb-0">
       {/* Light Top Header */}
-      <header className="sticky top-0 z-30 border-b border-surface-border bg-surface-primary">
-        <div className="page-container flex h-16 items-center justify-between gap-4">
-          <Link href="/ride" className="flex items-center">
+      <header className="sticky top-0 z-30 w-full border-b border-surface-border bg-surface-primary">
+        <div className="page-container flex h-14 items-center justify-between gap-2 sm:h-16 sm:gap-4">
+          <Link href="/ride" className="flex shrink-0 items-center">
             <ReisenLogo size="md" />
           </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <nav className="hidden items-center gap-1.5 md:flex">
               {navItems.map((item) => {
                 const Icon = item.icon;
@@ -133,11 +133,11 @@ export function PassengerShell({ children }: { children: React.ReactNode }) {
       <PushNotificationControl userType="passenger" variant="compact" />
 
       {/* Main Content */}
-      <main className="flex-1">{children}</main>
+      <main className="w-full min-w-0 flex-1">{children}</main>
 
       {/* Dark Mobile Bottom Navigation Bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800 bg-slate-950 text-slate-300 md:hidden">
-        <div className="grid h-16 grid-cols-5">
+      <nav className="fixed inset-x-0 bottom-0 z-40 w-full max-w-full border-t border-slate-800 bg-slate-950 text-slate-300 md:hidden">
+        <div className="grid h-16 w-full grid-cols-5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active =
@@ -149,12 +149,12 @@ export function PassengerShell({ children }: { children: React.ReactNode }) {
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors",
+                  "flex min-w-0 flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium leading-tight transition-colors",
                   active ? "text-brand-400" : "text-slate-400 hover:text-white"
                 )}
               >
-                <Icon className="h-5 w-5" />
-                <span>{item.label}</span>
+                <Icon className="h-5 w-5 shrink-0" />
+                <span className="max-w-full truncate">{item.label}</span>
               </Link>
             );
           })}

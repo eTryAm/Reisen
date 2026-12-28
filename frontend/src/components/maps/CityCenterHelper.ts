@@ -28,6 +28,9 @@ export const CITY_CENTERS: Record<string, CityCoordinates> = {
   chandigarh: { lat: 30.7333, lng: 76.7794, zoom: 12 },
   bengaluru: { lat: 12.9716, lng: 77.5946, zoom: 12 },
   bangalore: { lat: 12.9716, lng: 77.5946, zoom: 12 },
+  deoria: { lat: 26.5024, lng: 83.7791, zoom: 13 },
+  kottayam: { lat: 9.5916, lng: 76.5222, zoom: 13 },
+  kushinagar: { lat: 26.7405, lng: 83.8889, zoom: 12 },
 };
 
 const DEFAULT_INDIA_CENTER: CityCoordinates = {

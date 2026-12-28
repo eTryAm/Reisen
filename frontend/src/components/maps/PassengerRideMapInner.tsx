@@ -105,7 +105,7 @@ export default function PassengerRideMapInner({
   onPickupDragEnd,
   onDestDragEnd,
   onLocateMe,
-  heightClassName = "h-[280px] sm:h-[400px] lg:h-[640px]",
+  heightClassName = "h-[260px] sm:h-[380px] lg:h-[620px]",
   className,
 }: PassengerRideMapProps) {
   const mapContainerRef = React.useRef<HTMLDivElement | null>(null);
@@ -187,7 +187,16 @@ export default function PassengerRideMapInner({
     nearbyLayerRef.current = nearbyLayer;
     userLayerRef.current = userLayer;
 
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && mapContainerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        map.invalidateSize({ animate: false });
+      });
+      resizeObserver.observe(mapContainerRef.current);
+    }
+
     return () => {
+      resizeObserver?.disconnect();
       map.remove();
       leafletMapRef.current = null;
       tileLayerRef.current = null;
@@ -450,7 +459,7 @@ export default function PassengerRideMapInner({
   return (
     <div
       className={cn(
-        "relative overflow-hidden rounded-2xl border border-surface-border bg-slate-100 shadow-card",
+        "relative w-full max-w-full overflow-hidden rounded-2xl border border-surface-border bg-slate-100 shadow-card",
         heightClassName,
         className
       )}
@@ -461,8 +470,8 @@ export default function PassengerRideMapInner({
       />
 
       {/* Top-Right Status Pills */}
-      <div className="pointer-events-none absolute right-3 top-3 z-[400] flex flex-col items-end gap-1.5">
-        <div className="flex items-center gap-1.5 rounded-full border border-surface-border bg-white/95 px-3 py-1 text-[11px] font-semibold text-text-primary shadow-sm backdrop-blur">
+      <div className="pointer-events-none absolute right-2.5 top-2.5 z-[400] flex max-w-[calc(100%-4.5rem)] flex-col items-end gap-1.5 sm:right-3 sm:top-3">
+        <div className="hidden items-center gap-1.5 rounded-full border border-surface-border bg-white/95 px-3 py-1 text-[11px] font-semibold text-text-primary shadow-sm backdrop-blur sm:flex">
           <Layers className="h-3.5 w-3.5 text-brand-500" />
           <span>OpenStreetMap / Leaflet</span>
         </div>
@@ -510,13 +519,13 @@ export default function PassengerRideMapInner({
       )}
 
       {/* Map Action Controls (Bottom Right, above attribution) */}
-      <div className="absolute bottom-7 right-3 z-[400] flex items-center gap-2">
+      <div className="absolute bottom-8 right-2.5 z-[400] flex items-center gap-1.5 sm:bottom-7 sm:right-3 sm:gap-2">
         {(pickup || destination || captainLocation) && (
           <button
             type="button"
             onClick={handleRecenterMap}
             title="Fit route & markers in view"
-            className="inline-flex items-center gap-1.5 rounded-full border border-surface-border bg-white px-3 py-2 text-xs font-semibold text-text-primary shadow-hover transition-colors hover:bg-surface-secondary"
+            className="inline-flex items-center gap-1.5 rounded-full border border-surface-border bg-white px-2.5 py-1.5 text-xs font-semibold text-text-primary shadow-hover transition-colors hover:bg-surface-secondary sm:px-3 sm:py-2"
           >
             <LocateFixed className="h-3.5 w-3.5 text-slate-700" />
             <span className="hidden sm:inline">Re-center</span>
@@ -528,7 +537,7 @@ export default function PassengerRideMapInner({
           onClick={handleLocateMeClick}
           disabled={locating}
           title="Use my current GPS location"
-          className="inline-flex items-center gap-1.5 rounded-full border border-surface-border bg-white px-3.5 py-2 text-xs font-semibold text-text-primary shadow-hover transition-colors hover:bg-brand-50 hover:text-brand-600 disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 rounded-full border border-surface-border bg-white px-3 py-1.5 text-xs font-semibold text-text-primary shadow-hover transition-colors hover:bg-brand-50 hover:text-brand-600 disabled:opacity-60 sm:px-3.5 sm:py-2"
         >
           {locating ? (
             <Loader2 className="h-4 w-4 animate-spin text-brand-500" />

@@ -136,7 +136,7 @@ export function LocationSearchInput({
   };
 
   return (
-    <div className="relative space-y-1">
+    <div className="relative min-w-0 space-y-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <label
@@ -226,7 +226,7 @@ export function LocationSearchInput({
       />
 
       {focused && (
-        <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-72 overflow-y-auto rounded-xl border border-surface-border bg-white shadow-hover">
+        <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-72 overflow-x-hidden overflow-y-auto rounded-xl border border-surface-border bg-white shadow-hover">
           {isPickup && onUseGps && trimmed.length < 2 && (
             <button
               type="button"
@@ -298,7 +298,7 @@ export function LocationSearchInput({
                     isHighlighted ? "bg-brand-50/70" : "hover:bg-surface-secondary"
                   )}
                 >
-                  <div className="flex min-w-0 items-start gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
                     {pred.result_type === "recent" ? (
                       <Clock className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" />
                     ) : pred.result_type === "saved" ? (
@@ -311,7 +311,7 @@ export function LocationSearchInput({
                         )}
                       />
                     )}
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-text-primary">
                         <HighlightMatch
                           text={pred.main_text || pred.description}

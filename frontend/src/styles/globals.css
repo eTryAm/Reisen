@@ -15,6 +15,11 @@
     @apply border-surface-border;
   }
 
+  html, body {
+    overflow-x: clip;
+    max-width: 100%;
+  }
+
   body {
     @apply bg-surface-primary text-text-primary font-sans antialiased;
   }
@@ -63,5 +68,14 @@
   /* Status badge base */
   .status-badge {
     @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium;
+  }
+
+  /* Hide horizontal scrollbar for mobile chip strips while keeping touch scrolling */
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 }
