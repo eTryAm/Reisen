@@ -6,7 +6,9 @@ Every secret is read from the environment — never hardcoded.
 """
 
 from functools import lru_cache
+import ipaddress
 from typing import List, Literal, Optional
+from urllib.parse import urlparse
 from pydantic import field_validator, AnyHttpUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -132,6 +134,59 @@ class Settings(BaseSettings):
     GOATCOUNTER_API_TOKEN: str = ""
     ANALYTICS_VIEWER_PASSWORD: str = ""
 
+    # Push Notifications (Hybrid: both providers disabled by default)
+    FCM_ENABLED: bool = False
+    WEB_PUSH_ENABLED: bool = False
+    PUSH_ENVIRONMENT: Literal["development", "preview", "production"] = "development"
+    FCM_PROJECT_ID: str = ""
+    FCM_SERVICE_ACCOUNT_JSON: str = ""
+    VAPID_PUBLIC_KEY: str = ""
+    VAPID_PRIVATE_KEY: str = ""
+    VAPID_SUBJECT: str = ""
+    VAPID_KEY_ID: str = ""
+    PUSH_ALLOWED_CUSTOMER_ORIGINS: str = "https://reisen.youthempowerment.in"
+    PUSH_ALLOWED_CAPTAIN_ORIGINS: str = (
+        "https://captain.reisen.youthempowerment.in,https://reisen.youthempowerment.in"
+    )
+    ADMIN_ALLOWED_ORIGINS: str = "https://reisen.youthempowerment.in"
+    PUSH_OUTBOX_POLL_SECONDS: float = 1.0
+    PUSH_OUTBOX_BATCH_SIZE: int = 20
+    PUSH_OUTBOX_MAX_CONCURRENCY: int = 10
+    PUSH_OUTBOX_LEASE_SECONDS: int = 60
+    PUSH_HTTP_TIMEOUT_SECONDS: float = 5.0
+    PUSH_HTTP_CONNECT_TIMEOUT_SECONDS: float = 2.0
+
+    # WebSocket Origin Protection:
+    # - Production rejects missing Origin and forbids WS_ALLOW_MISSING_ORIGIN=true.
+    # - Non-production (development/testing) permits missing Origin for local tooling/tests.
+    # - Legitimate non-browser/native clients must use a dedicated authenticated ticket/header
+    #   handshake rather than enabling a global missing-Origin exception.
+    WS_ALLOW_MISSING_ORIGIN: bool = False
+
+    @property
+    def push_allowed_customer_origins_list(self) -> List[str]:
+        return [
+            raw.strip().strip('"').strip("'").rstrip("/").lower()
+            for raw in self.PUSH_ALLOWED_CUSTOMER_ORIGINS.split(",")
+            if raw.strip().strip('"').strip("'")
+        ]
+
+    @property
+    def push_allowed_captain_origins_list(self) -> List[str]:
+        return [
+            raw.strip().strip('"').strip("'").rstrip("/").lower()
+            for raw in self.PUSH_ALLOWED_CAPTAIN_ORIGINS.split(",")
+            if raw.strip().strip('"').strip("'")
+        ]
+
+    @property
+    def admin_allowed_origins_list(self) -> List[str]:
+        return [
+            raw.strip().strip('"').strip("'").rstrip("/").lower()
+            for raw in self.ADMIN_ALLOWED_ORIGINS.split(",")
+            if raw.strip().strip('"').strip("'")
+        ]
+
     @property
     def effective_otp_provider(self) -> str:
         legacy = (self.SMS_PROVIDER or "").strip().lower()
@@ -180,6 +235,43 @@ def _is_placeholder_secret(val: str) -> bool:
     )
 
 
+def _validate_production_origin_list(name: str, origins: List[str], errors: list[str]) -> None:
+    """Validate production origin allowlists fail closed on unsafe entries."""
+    if not origins:
+        errors.append(f"{name} must contain at least one explicit HTTPS origin in production")
+        return
+    for raw in origins:
+        val = (raw or "").strip().lower().rstrip("/")
+        if "*" in val:
+            errors.append(f"{name} cannot contain wildcard '*' entries in production")
+            continue
+        parsed = urlparse(val)
+        if parsed.scheme != "https":
+            errors.append(f"{name} must use HTTPS origins only in production")
+            continue
+        if parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ("", "/"):
+            errors.append(f"{name} must contain bare HTTPS origins without credentials or paths")
+            continue
+        hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+        if not hostname:
+            errors.append(f"{name} contains an origin with no hostname")
+            continue
+        is_loopback_ip = False
+        try:
+            ip = ipaddress.ip_address(hostname)
+            is_loopback_ip = ip.is_loopback or ip.is_unspecified
+        except ValueError:
+            pass
+        if (
+            is_loopback_ip
+            or hostname == "localhost"
+            or hostname.endswith(".localhost")
+            or hostname.endswith(".local")
+            or hostname.endswith(".internal")
+        ):
+            errors.append(f"{name} cannot contain localhost or loopback origins in production")
+
+
 def validate_production_settings(settings: Settings) -> None:
     """Fail fast on insecure or unconfigured runtime settings when ENVIRONMENT=production."""
     if not settings.is_production:
@@ -210,10 +302,59 @@ def validate_production_settings(settings: Settings) -> None:
         elif "tile.openstreetmap.org" in tile_url.lower():
             errors.append("MAP_TILE_URL cannot point to the public tile.openstreetmap.org server in production")
 
-    if "*" in settings.cors_origins_list:
-        errors.append("CORS_ORIGINS cannot contain '*' when allow_credentials=True")
+    _validate_production_origin_list("CORS_ORIGINS", settings.cors_origins_list, errors)
+    _validate_production_origin_list(
+        "PUSH_ALLOWED_CUSTOMER_ORIGINS", settings.push_allowed_customer_origins_list, errors
+    )
+    _validate_production_origin_list(
+        "PUSH_ALLOWED_CAPTAIN_ORIGINS", settings.push_allowed_captain_origins_list, errors
+    )
+    _validate_production_origin_list(
+        "ADMIN_ALLOWED_ORIGINS", settings.admin_allowed_origins_list, errors
+    )
+    if settings.PUSH_ENVIRONMENT != "production":
+        errors.append(
+            "PUSH_ENVIRONMENT must be set to 'production' when ENVIRONMENT=production"
+        )
+    if settings.WS_ALLOW_MISSING_ORIGIN:
+        errors.append("WS_ALLOW_MISSING_ORIGIN cannot be true when ENVIRONMENT=production")
     if not settings.effective_cookie_secure:
         errors.append("COOKIE_SECURE cannot be false when ENVIRONMENT=production")
+
+    if settings.FCM_ENABLED:
+        if _is_placeholder_secret(settings.FCM_SERVICE_ACCOUNT_JSON):
+            errors.append("FCM_SERVICE_ACCOUNT_JSON is required when FCM_ENABLED=true in production")
+        else:
+            from app.services.push.fcm_adapter import validate_fcm_service_account_json
+
+            try:
+                validate_fcm_service_account_json(
+                    settings.FCM_SERVICE_ACCOUNT_JSON, settings.FCM_PROJECT_ID
+                )
+            except ValueError as exc:
+                errors.append(str(exc))
+
+    if settings.WEB_PUSH_ENABLED:
+        if (
+            _is_placeholder_secret(settings.VAPID_PUBLIC_KEY)
+            or _is_placeholder_secret(settings.VAPID_PRIVATE_KEY)
+            or _is_placeholder_secret(settings.VAPID_SUBJECT)
+        ):
+            errors.append(
+                "VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT are required when WEB_PUSH_ENABLED=true in production"
+            )
+        else:
+            from app.services.push.web_push_adapter import validate_vapid_settings
+
+            try:
+                validate_vapid_settings(
+                    public_key=settings.VAPID_PUBLIC_KEY,
+                    private_key=settings.VAPID_PRIVATE_KEY,
+                    subject=settings.VAPID_SUBJECT,
+                    key_id=settings.VAPID_KEY_ID,
+                )
+            except ValueError as exc:
+                errors.append(str(exc))
 
     if errors:
         raise RuntimeError("Invalid production configuration: " + "; ".join(errors))

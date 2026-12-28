@@ -38,6 +38,12 @@ from app.schemas.ride import (
 )
 from app.schemas.vehicle_category import MultiCategoryRideEstimatesResponse
 from app.services.fare_service import build_multi_category_estimates, build_ride_estimate
+from app.services.push import (
+    cancel_pending_ride_offer_pushes,
+    enqueue_captain_ride_offer_push,
+    enqueue_customer_ride_status_push,
+    notify_push_worker,
+)
 from app.services.ride_engine_service import get_online_captain_user_ids_in_city
 from app.services.ride_query_service import (
     ACTIVE_REQUEST_STATUSES,
@@ -357,7 +363,18 @@ async def create_ride_request(
         if city_id
         else []
     )
+    push_enqueued = 0
+    if captain_user_ids:
+        push_enqueued = await enqueue_captain_ride_offer_push(
+            db,
+            request_id=ride_req.id,
+            captain_user_ids=captain_user_ids,
+            expires_at=ride_req.expires_at,
+            vehicle_category_name=serialized.vehicle_category_name,
+        )
     await db.commit()
+    if push_enqueued > 0:
+        notify_push_worker()
 
     # Notify category-eligible online approved captains in city via WebSocket AFTER DB commit
     if captain_user_ids:
@@ -659,7 +676,18 @@ async def cancel_ride(
         if was_searching and req.city_id
         else []
     )
+    if was_searching:
+        await cancel_pending_ride_offer_pushes(db, request_id=req.id)
+    push_enqueued = await enqueue_customer_ride_status_push(
+        db,
+        request_id=req.id,
+        status_str="CANCELLED_BY_PASSENGER",
+        passenger_user_id=current_user.id,
+        ride_id=ride.id if ride else None,
+    )
     await db.commit()
+    if push_enqueued > 0:
+        notify_push_worker()
 
     ws_targets: list[UUID] = [current_user.id]
     if captain_user_id:

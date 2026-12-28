@@ -34,6 +34,10 @@ from app.schemas.passenger import (
     SavedLocationCreate,
     SavedLocationResponse,
 )
+from app.services.push import (
+    cancel_pending_ride_offer_pushes,
+    deactivate_user_subscriptions,
+)
 from app.schemas.ride import PaginatedRideHistoryResponse
 from app.services.audit_service import record_audit_log
 from app.services.ride_query_service import get_passenger_ride_history
@@ -144,9 +148,15 @@ async def delete_my_account(
                 metadata_={"reason": "Account deleted by passenger"},
             )
         )
+        await cancel_pending_ride_offer_pushes(db, request_id=req.id)
 
     current_user.deleted_at = now_utc
     current_user.is_active = False
+    await deactivate_user_subscriptions(
+        db,
+        user_id=current_user.id,
+        reason="account_deleted",
+    )
 
     await record_audit_log(
         db=db,

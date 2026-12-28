@@ -41,6 +41,12 @@ from app.schemas.city import CityCreate, CityDetailResponse
 from app.schemas.passenger import PassengerResponse
 from app.schemas.site_settings import AdminSiteSettingsResponse, AdminSiteSettingsUpdate
 from app.services.audit_service import record_admin_action, record_audit_log
+from app.services.push import (
+    cancel_pending_ride_offer_pushes,
+    deactivate_user_subscriptions,
+    enqueue_customer_ride_status_push,
+    notify_push_worker,
+)
 from app.services.city_service import (
     build_city_detail,
     create_city_with_defaults,
@@ -1034,6 +1040,11 @@ async def reject_captain(
     captain.status = CaptainStatus.rejected
     captain.is_online = False
     captain.is_available = False
+    await deactivate_user_subscriptions(
+        db,
+        user_id=captain.user_id,
+        reason="captain_rejected",
+    )
     return await _finalize_captain_status_change(
         db,
         captain=captain,
@@ -1065,6 +1076,11 @@ async def suspend_captain(
     captain.status = CaptainStatus.suspended
     captain.is_online = False
     captain.is_available = False
+    await deactivate_user_subscriptions(
+        db,
+        user_id=captain.user_id,
+        reason="captain_suspended",
+    )
     return await _finalize_captain_status_change(
         db,
         captain=captain,
@@ -1174,7 +1190,18 @@ async def admin_cancel_ride(
         if was_searching and req.city_id
         else []
     )
+    if was_searching:
+        await cancel_pending_ride_offer_pushes(db, request_id=req.id)
+    push_enqueued = await enqueue_customer_ride_status_push(
+        db,
+        request_id=req.id,
+        status_str="CANCELLED_BY_ADMIN",
+        passenger_user_id=passenger_user_id,
+        ride_id=ride.id if ride else None,
+    )
     await db.commit()
+    if push_enqueued > 0:
+        notify_push_worker()
 
     ws_targets = [uid for uid in (passenger_user_id, captain_user_id) if uid is not None]
     await ws_manager.broadcast_to_users(

@@ -37,6 +37,7 @@ import {
 } from "@/hooks/useAuth";
 import { extractApiErrorMessage } from "@/hooks/useGeography";
 import { apiClient } from "@/lib/api-client";
+import { CUSTOMER_ORIGIN } from "@/lib/captain-routing";
 import { useAuthStore } from "@/store/authStore";
 import { GoogleAuthPayload } from "@/types/auth";
 import { cn } from "@/lib/utils";
@@ -244,18 +245,23 @@ export function PortalAuthCard({ role }: PortalAuthCardProps) {
       )}
     >
       <div className="mb-5 w-full max-w-md">
-        <Link
-          href="/"
-          className={cn(
-            "inline-flex items-center gap-1.5 text-sm font-medium transition-colors",
-            isCaptain
-              ? "text-slate-400 hover:text-brand-400"
-              : "text-text-secondary hover:text-brand-600"
-          )}
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Reisen
-        </Link>
+        {isCaptain ? (
+          <a
+            href={`${CUSTOMER_ORIGIN}/`}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-400 transition-colors hover:text-brand-400"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Reisen
+          </a>
+        ) : (
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-text-secondary transition-colors hover:text-brand-600"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Reisen
+          </Link>
+        )}
       </div>
 
       <Card

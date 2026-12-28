@@ -14,10 +14,12 @@ from app.core.rbac import get_current_user, require_admin
 from app.models.captain import Captain
 from app.models.notification import Notification, NotificationStatus
 from app.models.user import User, UserType
+from app.api.v1.endpoints.push_notifications import router as push_router
 from app.services.notification_service import create_and_push_notification
 from app.websockets.manager import ws_manager
 
 router = APIRouter()
+router.include_router(push_router, prefix="/push")
 
 
 class BroadcastNotificationRequest(BaseModel):

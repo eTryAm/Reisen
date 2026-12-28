@@ -9,12 +9,14 @@ import {
   useUnreadNotificationCount,
 } from "@/hooks/usePlatform";
 import { cn, timeAgo } from "@/lib/utils";
+import { PushNotificationControl } from "@/components/shared/PushNotificationControl";
 
 interface NotificationBellProps {
   dark?: boolean;
+  pushRole?: "passenger" | "captain";
 }
 
-export function NotificationBell({ dark = false }: NotificationBellProps) {
+export function NotificationBell({ dark = false, pushRole }: NotificationBellProps) {
   const [open, setOpen] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -79,6 +81,10 @@ export function NotificationBell({ dark = false }: NotificationBellProps) {
               </button>
             )}
           </div>
+
+          {pushRole && (
+            <PushNotificationControl userType={pushRole} variant="card" />
+          )}
 
           <div className="max-h-80 divide-y divide-surface-border overflow-y-auto">
             {items.length === 0 ? (

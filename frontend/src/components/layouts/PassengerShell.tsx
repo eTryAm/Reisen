@@ -11,6 +11,8 @@ import { useLogout } from "@/hooks/useAuth";
 import { useReisenSocket } from "@/hooks/useReisenSocket";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { NotificationBell } from "@/components/shared/NotificationBell";
+import { PushNotificationControl } from "@/components/shared/PushNotificationControl";
+import { syncExistingPushSubscription } from "@/lib/web-push";
 import { cn } from "@/lib/utils";
 
 const navItems = [
@@ -53,6 +55,11 @@ export function PassengerShell({ children }: { children: React.ReactNode }) {
 
   const authorized =
     mounted && sessionReady && isAuthenticated && userType === "passenger" && checkAuth();
+
+  React.useEffect(() => {
+    if (!authorized) return;
+    void syncExistingPushSubscription("passenger");
+  }, [authorized]);
 
   useReisenSocket({ enabled: authorized && pathname !== "/ride" });
 
@@ -108,7 +115,7 @@ export function PassengerShell({ children }: { children: React.ReactNode }) {
               <span className="hidden sm:inline">Safety</span>
             </Link>
 
-            <NotificationBell />
+            <NotificationBell pushRole="passenger" />
 
             <button
               type="button"
@@ -122,6 +129,8 @@ export function PassengerShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       </header>
+
+      <PushNotificationControl userType="passenger" variant="compact" />
 
       {/* Main Content */}
       <main className="flex-1">{children}</main>

@@ -174,16 +174,95 @@ async def _handle_ride_unsubscribe_ws(websocket: WebSocket, user: User, message:
         await websocket.send_json({"type": "ride:location:unsubscribed", "ride_id": str(raw_id)})
 
 
+def _normalize_ws_origin(websocket: WebSocket) -> Optional[str]:
+    raw_origin = websocket.headers.get("origin")
+    if raw_origin is None:
+        return None
+    normalized = raw_origin.strip().rstrip("/").lower()
+    return normalized or None
+
+
+def _is_allowed_ws_origin(websocket: WebSocket) -> bool:
+    """
+    Pre-auth WebSocket Origin gate to block third-party CSWSH before JWT/DB work.
+
+    Policy:
+    - Production (`ENVIRONMENT=production`) rejects missing `Origin` headers (and
+      `validate_production_settings()` forbids `WS_ALLOW_MISSING_ORIGIN=true`).
+    - Non-production (`development`/`testing`) explicitly permits missing `Origin`
+      headers for local tooling and automated tests.
+    - Non-empty `Origin` headers must match an explicit Customer, Captain, or Admin
+      HTTPS/configured origin (wildcards ignored). Post-auth role isolation runs
+      immediately after JWT verification.
+    - Future legitimate non-browser/native clients must use a dedicated authenticated
+      ticket/header handshake rather than a blanket missing-Origin bypass.
+    """
+    cfg = get_settings()
+    normalized = _normalize_ws_origin(websocket)
+    if normalized is None:
+        if cfg.is_production:
+            return False
+        return True
+
+    allowed = {
+        o.strip().rstrip("/").lower()
+        for o in (
+            *cfg.push_allowed_customer_origins_list,
+            *cfg.push_allowed_captain_origins_list,
+            *cfg.admin_allowed_origins_list,
+        )
+        if o and o.strip() and "*" not in o
+    }
+    return normalized in allowed
+
+
+def _is_origin_allowed_for_user(websocket: WebSocket, user: User) -> bool:
+    """
+    Post-auth role-aware WebSocket Origin check isolating Customer, Captain, and Admin portals.
+    """
+    cfg = get_settings()
+    normalized = _normalize_ws_origin(websocket)
+    if normalized is None:
+        return not cfg.is_production
+
+    utype = user.user_type.value if hasattr(user.user_type, "value") else str(user.user_type)
+    if utype == UserType.passenger.value:
+        allowed_raw = cfg.push_allowed_customer_origins_list
+    elif utype == UserType.captain.value:
+        allowed_raw = cfg.push_allowed_captain_origins_list
+    elif utype == UserType.admin.value:
+        allowed_raw = cfg.admin_allowed_origins_list
+    else:
+        return False
+
+    allowed = {
+        o.strip().rstrip("/").lower()
+        for o in allowed_raw
+        if o and o.strip() and "*" not in o
+    }
+    return normalized in allowed
+
+
 @router.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket,
     token: Optional[str] = Query(default=None),
 ):
     """Authenticated WebSocket channel for real-time dispatch, ride updates, and GPS tracking."""
+    if not _is_allowed_ws_origin(websocket):
+        await websocket.accept()
+        await websocket.close(code=4003)
+        return
+
     user = await _authenticate_ws_token(websocket, token)
     if user is None:
         await websocket.accept()
         await websocket.close(code=4001)
+        return
+
+    if not _is_origin_allowed_for_user(websocket, user):
+        await websocket.accept()
+        await websocket.close(code=4003)
         return
 
     utype = user.user_type.value if hasattr(user.user_type, "value") else str(user.user_type)

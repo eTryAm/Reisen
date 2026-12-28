@@ -137,6 +137,7 @@ class SetPasswordRequest(BaseModel):
 
 class RefreshTokenRequest(BaseModel):
     refresh_token: str
+    push_token: Optional[str] = Field(default=None, max_length=4096)
 
 
 class AuthProvidersResponse(BaseModel):

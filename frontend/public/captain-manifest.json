@@ -1,0 +1,50 @@
+{
+  "id": "/captain",
+  "name": "Reisen Captain",
+  "short_name": "Captain",
+  "description": "Accept bike rides, navigate live trips, track earnings, and manage Captain verification on Reisen.",
+  "start_url": "/captain",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0F172A",
+  "theme_color": "#0F172A",
+  "categories": ["business", "navigation", "transportation"],
+  "icons": [
+    {
+      "src": "/icons/captain-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/captain-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/captain-icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Captain Dashboard",
+      "short_name": "Dashboard",
+      "url": "/captain"
+    },
+    {
+      "name": "Earnings",
+      "short_name": "Earnings",
+      "url": "/captain/earnings"
+    },
+    {
+      "name": "KYC Documents",
+      "short_name": "Documents",
+      "url": "/captain/documents"
+    }
+  ]
+}

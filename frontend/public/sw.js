@@ -3,22 +3,169 @@
  * - Never intercept /api/, non-GET, or cross-origin requests.
  * - Network-First for HTML navigations so deployed updates & live Admin changes show immediately.
  * - Cache-First for immutable hashed Next.js assets (/_next/static/) and app icons (/icons/).
+ * - Host-isolated Web Push display, expiry filtering, duplicate suppression, and safe click routing.
  */
 
-const CACHE_NAME = "reisen-static-v1";
-const PRECACHE_URLS = [
-  "/",
-  "/manifest.json",
-  "/icon.svg",
-  "/icons/icon-192.png",
-  "/icons/icon-512.png",
-];
+const CACHE_NAME = "reisen-static-v3";
+const CAPTAIN_HOSTNAME = "captain.reisen.youthempowerment.in";
+const IS_CAPTAIN_HOST = self.location.hostname === CAPTAIN_HOSTNAME;
+
+const BRAND_CONFIG = IS_CAPTAIN_HOST
+  ? {
+      title: "Reisen Captain",
+      icon: "/icons/captain-icon-192.png",
+      badge: "/icons/captain-icon-192.png",
+      defaultRoute: "/captain",
+      allowedPrefixes: ["/captain", "/auth/captain"],
+    }
+  : {
+      title: "Reisen",
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      defaultRoute: "/ride",
+      allowedPrefixes: ["/ride", "/rentals", "/cars", "/profile"],
+    };
+
+const PRECACHE_URLS = IS_CAPTAIN_HOST
+  ? [
+      "/captain-manifest.json",
+      "/icon.svg",
+      "/icons/captain-icon-192.png",
+      "/icons/captain-icon-512.png",
+      "/icons/captain-icon-maskable-512.png",
+    ]
+  : [
+      "/",
+      "/manifest.json",
+      "/icon.svg",
+      "/icons/icon-192.png",
+      "/icons/icon-512.png",
+    ];
+
+const SEEN_DELIVERY_IDS = new Map();
+const MAX_SEEN_DELIVERIES = 200;
+const SEEN_TTL_MS = 10 * 60 * 1000;
+
+function matchesAllowedPrefix(pathname, prefix) {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+function sanitizeNotificationRoute(rawRoute) {
+  if (typeof rawRoute !== "string") return BRAND_CONFIG.defaultRoute;
+  const trimmed = rawRoute.trim();
+  if (
+    !trimmed ||
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\") ||
+    trimmed.includes("://") ||
+    /[\r\n\0]/.test(trimmed)
+  ) {
+    return BRAND_CONFIG.defaultRoute;
+  }
+  try {
+    const parsed = new URL(trimmed, self.location.origin);
+    if (parsed.origin !== self.location.origin) {
+      return BRAND_CONFIG.defaultRoute;
+    }
+    const allowed = BRAND_CONFIG.allowedPrefixes.some((prefix) =>
+      matchesAllowedPrefix(parsed.pathname, prefix)
+    );
+    if (!allowed) {
+      return BRAND_CONFIG.defaultRoute;
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return BRAND_CONFIG.defaultRoute;
+  }
+}
+
+function parseTimestampMs(raw) {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return raw < 1e12 ? raw * 1000 : raw;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const num = Number(trimmed);
+      return Number.isFinite(num) ? (num < 1e12 ? num * 1000 : num) : null;
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
+function isPayloadExpired(payload, nowMs = Date.now()) {
+  const data = payload && typeof payload.data === "object" && payload.data ? payload.data : {};
+  const expiresMs = parseTimestampMs(data.expires_at ?? payload.expires_at);
+  if (expiresMs === null) return false;
+  return expiresMs <= nowMs;
+}
+
+function pruneSeenDeliveries(nowMs) {
+  for (const [key, seenAt] of SEEN_DELIVERY_IDS.entries()) {
+    if (nowMs - seenAt > SEEN_TTL_MS) {
+      SEEN_DELIVERY_IDS.delete(key);
+    }
+  }
+  while (SEEN_DELIVERY_IDS.size > MAX_SEEN_DELIVERIES) {
+    const oldestKey = SEEN_DELIVERY_IDS.keys().next().value;
+    if (oldestKey === undefined) break;
+    SEEN_DELIVERY_IDS.delete(oldestKey);
+  }
+}
+
+function markDeliverySeenIfNew(deliveryId, nowMs = Date.now()) {
+  if (!deliveryId) return true;
+  pruneSeenDeliveries(nowMs);
+  if (SEEN_DELIVERY_IDS.has(deliveryId)) {
+    return false;
+  }
+  SEEN_DELIVERY_IDS.set(deliveryId, nowMs);
+  return true;
+}
+
+function parsePushPayload(event) {
+  if (!event || !event.data) {
+    return { title: BRAND_CONFIG.title, body: "", data: {} };
+  }
+  try {
+    const parsed = event.data.json();
+    if (parsed && typeof parsed === "object") {
+      return parsed;
+    }
+  } catch {
+    // Fallback to plain text payload below.
+  }
+  try {
+    const text = event.data.text();
+    return { title: BRAND_CONFIG.title, body: typeof text === "string" ? text : "", data: {} };
+  } catch {
+    return { title: BRAND_CONFIG.title, body: "", data: {} };
+  }
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS).catch(() => undefined))
+      .then((cache) =>
+        Promise.all(
+          PRECACHE_URLS.map((assetUrl) =>
+            fetch(assetUrl)
+              .then((response) => {
+                if (response && response.ok && !response.redirected) {
+                  return cache.put(assetUrl, response);
+                }
+                return undefined;
+              })
+              .catch(() => undefined)
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -44,6 +191,126 @@ self.addEventListener("message", (event) => {
   }
 });
 
+self.addEventListener("push", (event) => {
+  event.waitUntil(
+    (async () => {
+      const payload = parsePushPayload(event);
+      const nowMs = Date.now();
+      if (isPayloadExpired(payload, nowMs)) {
+        return;
+      }
+
+      const data =
+        payload && typeof payload.data === "object" && payload.data
+          ? payload.data
+          : {};
+      const deliveryId =
+        typeof data.delivery_id === "string" && data.delivery_id.trim()
+          ? data.delivery_id.trim()
+          : typeof payload.delivery_id === "string" && payload.delivery_id.trim()
+          ? payload.delivery_id.trim()
+          : "";
+
+      if (!markDeliverySeenIfNew(deliveryId, nowMs)) {
+        return;
+      }
+
+      const eventType =
+        typeof data.event_type === "string" ? data.event_type.trim() : "";
+      const rawTag =
+        (typeof payload.tag === "string" && payload.tag.trim()) ||
+        (typeof data.tag === "string" && data.tag.trim()) ||
+        deliveryId ||
+        (eventType ? `reisen-${eventType}` : "reisen-update");
+      const tag = rawTag.slice(0, 120);
+
+      if (deliveryId && self.registration && typeof self.registration.getNotifications === "function") {
+        try {
+          const existing = await self.registration.getNotifications({ tag });
+          const duplicate = existing.some(
+            (n) => n && n.data && n.data.delivery_id === deliveryId
+          );
+          if (duplicate) return;
+        } catch {
+          // Ignore getNotifications failures and proceed to display.
+        }
+      }
+
+      const title =
+        typeof payload.title === "string" && payload.title.trim()
+          ? payload.title.trim().slice(0, 100)
+          : BRAND_CONFIG.title;
+      const body =
+        typeof payload.body === "string" ? payload.body.trim().slice(0, 240) : "";
+      const safeRoute = sanitizeNotificationRoute(data.route ?? payload.route);
+      const isUrgentOffer = IS_CAPTAIN_HOST && eventType === "new_ride_offer";
+
+      const options = {
+        body,
+        icon: BRAND_CONFIG.icon,
+        badge: BRAND_CONFIG.badge,
+        tag,
+        renotify: isUrgentOffer || Boolean(deliveryId),
+        requireInteraction: isUrgentOffer,
+        vibrate: isUrgentOffer ? [200, 100, 200, 100, 300] : [120, 60, 120],
+        data: {
+          route: safeRoute,
+          event_type: eventType,
+          delivery_id: deliveryId,
+        },
+      };
+
+      await self.registration.showNotification(title, options);
+    })()
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  if (event.notification && typeof event.notification.close === "function") {
+    event.notification.close();
+  }
+
+  const rawRoute = event.notification && event.notification.data
+    ? event.notification.data.route
+    : undefined;
+  const safePath = sanitizeNotificationRoute(rawRoute);
+  const targetUrl = new URL(safePath, self.location.origin).href;
+
+  event.waitUntil(
+    (async () => {
+      const windowClients = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+
+      for (const client of windowClients) {
+        try {
+          const clientUrl = new URL(client.url);
+          if (clientUrl.origin !== self.location.origin) continue;
+          const matchesPortal = BRAND_CONFIG.allowedPrefixes.some((prefix) =>
+            matchesAllowedPrefix(clientUrl.pathname, prefix)
+          );
+          if (!matchesPortal) continue;
+
+          if (client.url !== targetUrl && typeof client.navigate === "function") {
+            await client.navigate(targetUrl).catch(() => undefined);
+          }
+          if (typeof client.focus === "function") {
+            await client.focus();
+          }
+          return;
+        } catch {
+          continue;
+        }
+      }
+
+      if (self.clients && typeof self.clients.openWindow === "function") {
+        await self.clients.openWindow(targetUrl);
+      }
+    })()
+  );
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -57,14 +324,25 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request, { cache: "no-store" })
         .then((response) => {
-          if (response && response.ok && url.pathname === "/") {
+          // Never cache redirected navigations (e.g., Captain `/` -> `/captain`) as an offline homepage.
+          if (
+            !IS_CAPTAIN_HOST &&
+            response &&
+            response.ok &&
+            !response.redirected &&
+            url.pathname === "/"
+          ) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
           }
           return response;
         })
         .catch(() =>
-          caches.match(request).then((cached) => cached || caches.match("/"))
+          caches.match(request).then((cached) => {
+            if (cached) return cached;
+            if (IS_CAPTAIN_HOST) return Response.error();
+            return caches.match("/").then((root) => root || Response.error());
+          })
         )
     );
     return;
@@ -80,7 +358,7 @@ self.addEventListener("fetch", (event) => {
       caches.match(request).then((cached) => {
         if (cached) return cached;
         return fetch(request).then((response) => {
-          if (response && response.ok) {
+          if (response && response.ok && !response.redirected) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
           }
