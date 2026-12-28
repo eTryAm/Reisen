@@ -100,6 +100,11 @@ async def _run_ride_expiry_sweep() -> None:
             if cid and cid not in city_captains_cache:
                 city_captains_cache[cid] = await get_online_captain_user_ids_in_city(db, cid)
 
+        from app.services.push import cancel_pending_ride_offer_pushes
+
+        for item in expired:
+            await cancel_pending_ride_offer_pushes(db, request_id=item["request_id"])
+
         await db.commit()
 
         for item in expired:
@@ -267,6 +272,9 @@ async def lifespan(app: FastAPI):
     logger.info("Reisen backend starting", environment=settings.ENVIRONMENT)
     await ws_manager.start_redis_listener()
     watchdog_task: asyncio.Task | None = None
+    push_worker_task: asyncio.Task | None = None
+    fcm_adapter = None
+    web_push_adapter = None
     if settings.ENVIRONMENT != "testing":
         await _ensure_schema_migrated_on_boot()
         await _ensure_default_launch_cities_if_empty()
@@ -283,15 +291,71 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             logger.warning("Default marketplace & vehicle category bootstrap skipped: %s", exc)
         watchdog_task = asyncio.create_task(_ride_expiry_watchdog_loop())
-    yield
-    if watchdog_task is not None:
-        watchdog_task.cancel()
-        try:
-            await watchdog_task
-        except asyncio.CancelledError:
-            pass
-    await ws_manager.stop_redis_listener()
-    logger.info("Reisen backend shutting down")
+        if settings.FCM_ENABLED or settings.WEB_PUSH_ENABLED:
+            from app.services.push import FcmHttpV1Adapter, PushOutboxWorker, WebPushAdapter
+
+            providers = {}
+            if settings.FCM_ENABLED:
+                fcm_adapter = FcmHttpV1Adapter(
+                    project_id=settings.FCM_PROJECT_ID,
+                    service_account_json=settings.FCM_SERVICE_ACCOUNT_JSON,
+                    timeout_seconds=settings.PUSH_HTTP_TIMEOUT_SECONDS,
+                    connect_timeout_seconds=settings.PUSH_HTTP_CONNECT_TIMEOUT_SECONDS,
+                )
+                providers["fcm"] = fcm_adapter
+            if settings.WEB_PUSH_ENABLED:
+                web_push_adapter = WebPushAdapter(
+                    vapid_public_key=settings.VAPID_PUBLIC_KEY,
+                    vapid_private_key=settings.VAPID_PRIVATE_KEY,
+                    vapid_subject=settings.VAPID_SUBJECT,
+                    vapid_key_id=settings.VAPID_KEY_ID,
+                    timeout_seconds=settings.PUSH_HTTP_TIMEOUT_SECONDS,
+                    connect_timeout_seconds=settings.PUSH_HTTP_CONNECT_TIMEOUT_SECONDS,
+                )
+                providers["web_push"] = web_push_adapter
+            push_worker = PushOutboxWorker(
+                session_factory=AsyncSessionLocal,
+                providers=providers,
+                worker_id=ws_manager.instance_id,
+                environment=settings.PUSH_ENVIRONMENT,
+                batch_size=settings.PUSH_OUTBOX_BATCH_SIZE,
+                max_concurrency=settings.PUSH_OUTBOX_MAX_CONCURRENCY,
+                lease_seconds=settings.PUSH_OUTBOX_LEASE_SECONDS,
+                poll_seconds=settings.PUSH_OUTBOX_POLL_SECONDS,
+            )
+            push_worker_task = asyncio.create_task(push_worker.run_forever())
+            logger.info(
+                "Push outbox worker started",
+                environment=settings.PUSH_ENVIRONMENT,
+                providers=sorted(providers.keys()),
+            )
+    try:
+        yield
+    finally:
+        if push_worker_task is not None:
+            push_worker_task.cancel()
+            try:
+                await push_worker_task
+            except asyncio.CancelledError:
+                pass
+        if fcm_adapter is not None:
+            try:
+                await fcm_adapter.aclose()
+            except Exception:
+                pass
+        if web_push_adapter is not None:
+            try:
+                await web_push_adapter.aclose()
+            except Exception:
+                pass
+        if watchdog_task is not None:
+            watchdog_task.cancel()
+            try:
+                await watchdog_task
+            except asyncio.CancelledError:
+                pass
+        await ws_manager.stop_redis_listener()
+        logger.info("Reisen backend shutting down")
 
 
 app = FastAPI(

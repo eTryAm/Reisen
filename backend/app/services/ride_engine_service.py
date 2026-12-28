@@ -68,6 +68,11 @@ from app.services.vehicle_category_service import (
     compute_captain_eligible_category_slugs,
     get_all_vehicle_categories,
 )
+from app.services.push import (
+    cancel_pending_ride_offer_pushes,
+    enqueue_customer_ride_status_push,
+    notify_push_worker,
+)
 from app.websockets.manager import ws_manager
 
 PLATFORM_LEDGER_ENTITY_ID = UUID("aa000000-0000-4000-8000-000000000001")
@@ -759,7 +764,17 @@ async def accept_ride_offer(
             exclude_captain_id=captain.id,
             vehicle_category_slug=req_slug,
         )
+        await cancel_pending_ride_offer_pushes(db, request_id=req.id)
+        push_enqueued = await enqueue_customer_ride_status_push(
+            db,
+            request_id=req.id,
+            status_str="CAPTAIN_ASSIGNED",
+            passenger_id=req.passenger_id,
+            ride_id=ride.id,
+        )
         await db.commit()
+        if push_enqueued > 0:
+            notify_push_worker()
 
         await _emit_ride_status_ws(
             db, req, ride, captain, "CAPTAIN_ASSIGNED", redis=redis, captain_ride=captain_view
@@ -829,7 +844,16 @@ async def mark_captain_arriving(
         )
     )
     captain_view = await _serialize_captain_active_ride(db, req, ride)
+    push_enqueued = await enqueue_customer_ride_status_push(
+        db,
+        request_id=req.id,
+        status_str="CAPTAIN_ARRIVING",
+        passenger_id=req.passenger_id,
+        ride_id=ride.id,
+    )
     await db.commit()
+    if push_enqueued > 0:
+        notify_push_worker()
     await _emit_ride_status_ws(
         db, req, ride, captain, "CAPTAIN_ARRIVING", redis=redis, captain_ride=captain_view
     )
@@ -863,7 +887,16 @@ async def mark_captain_arrived(
         )
     )
     captain_view = await _serialize_captain_active_ride(db, req, ride)
+    push_enqueued = await enqueue_customer_ride_status_push(
+        db,
+        request_id=req.id,
+        status_str="CAPTAIN_ARRIVED",
+        passenger_id=req.passenger_id,
+        ride_id=ride.id,
+    )
     await db.commit()
+    if push_enqueued > 0:
+        notify_push_worker()
     await _emit_ride_status_ws(
         db, req, ride, captain, "CAPTAIN_ARRIVED", redis=redis, captain_ride=captain_view
     )
@@ -925,7 +958,16 @@ async def verify_and_start_ride(
         )
     )
     captain_view = await _serialize_captain_active_ride(db, req, ride)
+    push_enqueued = await enqueue_customer_ride_status_push(
+        db,
+        request_id=req.id,
+        status_str="IN_PROGRESS",
+        passenger_id=req.passenger_id,
+        ride_id=ride.id,
+    )
     await db.commit()
+    if push_enqueued > 0:
+        notify_push_worker()
     await _emit_ride_status_ws(
         db, req, ride, captain, "IN_PROGRESS", redis=redis, captain_ride=captain_view
     )
@@ -1166,7 +1208,16 @@ async def complete_ride(
     )
     await db.flush()
     captain_view = await _serialize_captain_active_ride(db, req, ride)
+    push_enqueued = await enqueue_customer_ride_status_push(
+        db,
+        request_id=req.id,
+        status_str="COMPLETED",
+        passenger_id=req.passenger_id,
+        ride_id=ride.id,
+    )
     await db.commit()
+    if push_enqueued > 0:
+        notify_push_worker()
     await _emit_ride_status_ws(
         db, req, ride, captain, "COMPLETED", captain_ride=captain_view
     )
@@ -1214,7 +1265,16 @@ async def cancel_ride_by_captain(
             metadata_={"reason": reason, "cancelled_by": "captain"},
         )
     )
+    push_enqueued = await enqueue_customer_ride_status_push(
+        db,
+        request_id=req.id,
+        status_str="CANCELLED_BY_CAPTAIN",
+        passenger_id=req.passenger_id,
+        ride_id=ride.id,
+    )
     await db.commit()
+    if push_enqueued > 0:
+        notify_push_worker()
     await _emit_ride_status_ws(db, req, ride, captain, "CANCELLED_BY_CAPTAIN")
     return {
         "message": "Ride cancelled",

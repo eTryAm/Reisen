@@ -767,9 +767,10 @@ async def refresh_access_token(
 async def logout(
     payload: RefreshTokenRequest,
     current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
     redis: aioredis.Redis = Depends(get_redis),
 ):
-    """Invalidate a refresh token by storing its jti in the Redis blocklist."""
+    """Invalidate a refresh token and optionally deactivate the device push subscription."""
     try:
         claims = decode_token(payload.refresh_token)
         jti = claims.get("jti")
@@ -779,6 +780,16 @@ async def logout(
             await redis.set(f"revoked_token:{jti}", "1", ex=ttl)
     except JWTError:
         pass
+    if payload.push_token and payload.push_token.strip():
+        from app.services.push.service import revoke_subscription
+
+        await revoke_subscription(
+            db,
+            user_id=current_user.id,
+            endpoint_or_token=payload.push_token.strip(),
+            reason="logout",
+        )
+        await db.commit()
     return {"message": "Logged out successfully"}
 
 

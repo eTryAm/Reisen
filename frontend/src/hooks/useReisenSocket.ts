@@ -82,6 +82,7 @@ export function useReisenSocket({
     let attempt = 0;
     let hasConnectedOnce = false;
     let refreshedAfter4001 = false;
+    let rejectedPermanently = false;
 
     const resyncLiveQueries = () => {
       queryClient.invalidateQueries({ queryKey: ["rides", "active"] });
@@ -248,6 +249,12 @@ export function useReisenSocket({
           }
           if (cancelled) return;
 
+          if (closeEvent.code === 4003) {
+            // Permanent authorization / origin rejection; never reconnect in a loop.
+            rejectedPermanently = true;
+            return;
+          }
+
           if (closeEvent.code === 4001) {
             if (refreshedAfter4001) return;
             refreshedAfter4001 = true;
@@ -272,7 +279,7 @@ export function useReisenSocket({
     };
 
     const handleVisibilityOrOnline = () => {
-      if (cancelled || document.hidden) return;
+      if (cancelled || rejectedPermanently || document.hidden) return;
       resyncLiveQueries();
       if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED) {
         if (reconnectTimer) clearTimeout(reconnectTimer);

@@ -16,10 +16,12 @@ import {
 import { cn } from "@/lib/utils";
 import { CaptainStatusIndicator } from "@/components/shared/CaptainStatusIndicator";
 import { NotificationBell } from "@/components/shared/NotificationBell";
+import { PushNotificationControl } from "@/components/shared/PushNotificationControl";
 import { ReisenLogo } from "@/components/shared/ReisenLogo";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { apiClient } from "@/lib/api-client";
 import { getAccurateCurrentPosition } from "@/lib/geolocation";
+import { syncExistingPushSubscription } from "@/lib/web-push";
 import { useLogout } from "@/hooks/useAuth";
 import { useAuthStore } from "@/store/authStore";
 import {
@@ -72,6 +74,11 @@ export function CaptainShell({ children }: { children: React.ReactNode }) {
 
   const profileQuery = useCaptainProfile(isCaptainSession);
   const toggleAvailability = useToggleCaptainAvailability();
+
+  React.useEffect(() => {
+    if (!isCaptainSession) return;
+    void syncExistingPushSubscription("captain");
+  }, [isCaptainSession]);
 
   useReisenSocket({ enabled: isCaptainSession && pathname !== "/captain" });
 
@@ -232,7 +239,7 @@ export function CaptainShell({ children }: { children: React.ReactNode }) {
                 )}
               />
             </Switch.Root>
-            <NotificationBell dark />
+            <NotificationBell dark pushRole="captain" />
           </div>
         </header>
 
@@ -241,8 +248,10 @@ export function CaptainShell({ children }: { children: React.ReactNode }) {
           <p className="text-xs font-medium text-text-secondary">
             Captain Partner Portal • {profile?.city_name || "Onboarding"}
           </p>
-          <NotificationBell />
+          <NotificationBell pushRole="captain" />
         </header>
+
+        <PushNotificationControl userType="captain" variant="compact" />
 
         {/* Verification Banner */}
         {profile && !isApproved && (

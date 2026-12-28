@@ -22,6 +22,14 @@ from app.models.rating import Rating, Review
 from app.models.promotion import Promotion, PromotionUsage
 from app.models.support import SupportTicket, TicketMessage
 from app.models.notification import Notification, NotificationTemplate
+from app.models.push_notification import (
+    DeliveryStatus,
+    NotificationDelivery,
+    PushAppScope,
+    PushEnvironment,
+    PushProviderType,
+    PushSubscription,
+)
 from app.models.audit import AuditLog, AdminActivityLog
 from app.models.site_settings import PlatformSettings
 from app.models.vehicle_category import VehicleCategory, VehicleCategoryAvailability
@@ -65,6 +73,8 @@ __all__ = [
     "Promotion", "PromotionUsage",
     "SupportTicket", "TicketMessage",
     "Notification", "NotificationTemplate",
+    "PushSubscription", "NotificationDelivery",
+    "PushProviderType", "PushAppScope", "PushEnvironment", "DeliveryStatus",
     "AuditLog", "AdminActivityLog",
     "PlatformSettings",
 ]

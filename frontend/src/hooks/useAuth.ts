@@ -4,6 +4,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { apiClient } from "@/lib/api-client";
 import { isCaptainHostname } from "@/lib/captain-routing";
+import {
+  getCurrentPushEndpoint,
+  syncExistingPushSubscription,
+  unsubscribeLocalPushSubscription,
+} from "@/lib/web-push";
 import { useAuthStore } from "@/store/authStore";
 import {
   AdminLoginPayload,
@@ -76,6 +81,7 @@ export function usePasswordRegister(role: "passenger" | "captain" = "passenger")
       apiClient.post<AuthTokens>(`/auth/${role}/register`, payload),
     onSuccess: (data) => {
       setTokens(data);
+      void syncExistingPushSubscription(data.user_type);
       queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
       toast.success("Account created! Welcome to Reisen.");
       const nextPath = resolveSafeNextPath();
@@ -100,6 +106,7 @@ export function usePasswordLogin(role: "passenger" | "captain" = "passenger") {
       apiClient.post<AuthTokens>(`/auth/${role}/login`, payload),
     onSuccess: (data) => {
       setTokens(data);
+      void syncExistingPushSubscription(data.user_type);
       queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
       toast.success("Welcome back to Reisen!");
       let nextPath: string | null = null;
@@ -136,6 +143,7 @@ export function useGoogleAuth(role: "passenger" | "captain" = "passenger") {
       apiClient.post<AuthTokens>(`/auth/${role}/google`, payload),
     onSuccess: (data) => {
       setTokens(data);
+      void syncExistingPushSubscription(data.user_type);
       queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
       toast.success("Signed in with Google");
       const nextPath = resolveSafeNextPath();
@@ -279,6 +287,7 @@ export function useVerifyOTP(role: "passenger" | "captain" = "passenger") {
       apiClient.post<AuthTokens>(`/auth/${role}/verify-otp`, payload),
     onSuccess: (data) => {
       setTokens(data);
+      void syncExistingPushSubscription(data.user_type);
       queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
       toast.success("Welcome to Reisen!");
       router.push(role === "captain" ? "/captain" : "/ride");
@@ -346,13 +355,18 @@ export function useLogout() {
   return async () => {
     const currentUserType = useAuthStore.getState().userType;
     const refreshToken = apiClient.getRefreshToken();
+    const pushEndpoint = await getCurrentPushEndpoint();
     if (refreshToken) {
       try {
-        await apiClient.post("/auth/logout", { refresh_token: refreshToken });
+        await apiClient.post("/auth/logout", {
+          refresh_token: refreshToken,
+          ...(pushEndpoint ? { push_token: pushEndpoint } : {}),
+        });
       } catch {
         // Ignore network/token errors during logout
       }
     }
+    await unsubscribeLocalPushSubscription();
     logout();
     queryClient.clear();
     toast.info("Signed out");
