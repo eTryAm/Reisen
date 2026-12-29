@@ -4,8 +4,10 @@
  * Security & privacy invariants:
  * - Never calls `Notification.requestPermission()` automatically; only
  *   `subscribeToWebPush()` (invoked by an explicit user tap) may request permission.
- * - Strictly enforces role <-> host <-> `app_scope` consistency so Customer and
- *   Captain origins can never register cross-role subscriptions.
+ * - Strictly enforces role <-> host <-> `app_scope` consistency:
+ *   - `captain.reisen.youthempowerment.in` allows Captain accounts only.
+ *   - `reisen.youthempowerment.in` supports both Customer (`/ride`) and Captain (`/captain`)
+ *     portals while the backend derives `app_scope` strictly from the authenticated JWT role.
  * - Reuses the existing backend APIs under `/api/v1/notifications/push/*` and
  *   `/api/v1/auth/logout` (`push_token` revocation).
  * - Never stores raw push endpoints, keys, or secrets in localStorage.
@@ -108,7 +110,7 @@ export function resolveExpectedAppScope(
   }
 
   if (host === CUSTOMER_HOSTNAME) {
-    return role === "passenger" ? "customer" : null;
+    return role === "captain" ? "captain" : "customer";
   }
 
   // Local / preview non-production hosts allow matching the authenticated role explicitly.

@@ -322,7 +322,7 @@ describe("Web Push client library (src/lib/web-push.ts)", () => {
   it("enforces strict role <-> host <-> app_scope isolation", () => {
     const { mod } = createWebPushModule();
     assert.equal(mod.resolveExpectedAppScope("passenger", "reisen.youthempowerment.in"), "customer");
-    assert.equal(mod.resolveExpectedAppScope("captain", "reisen.youthempowerment.in"), null);
+    assert.equal(mod.resolveExpectedAppScope("captain", "reisen.youthempowerment.in"), "captain");
     assert.equal(mod.resolveExpectedAppScope("captain", "captain.reisen.youthempowerment.in"), "captain");
     assert.equal(mod.resolveExpectedAppScope("passenger", "captain.reisen.youthempowerment.in"), null);
     assert.equal(mod.resolveExpectedAppScope("admin", "reisen.youthempowerment.in"), null);
@@ -330,6 +330,29 @@ describe("Web Push client library (src/lib/web-push.ts)", () => {
     assert.equal(mod.resolveExpectedAppScope("captain", "evil.example.com"), null);
     assert.equal(mod.resolveExpectedAppScope("captain", "localhost"), "captain");
     assert.equal(mod.resolveExpectedAppScope("passenger", "localhost"), "customer");
+  });
+
+  it("allows Captain notification activation on the main domain with app_scope=captain", async () => {
+    const { mod, calls } = createWebPushModule({
+      hostname: "reisen.youthempowerment.in",
+      permission: "default",
+      requestPermissionResult: "granted",
+    });
+
+    const statusBefore = await mod.getPushStatus("captain");
+    assert.equal(statusBefore.supported, true);
+    assert.equal(statusBefore.backendEnabled, true);
+    assert.equal(statusBefore.appScope, "captain");
+    assert.equal(statusBefore.reason, null);
+    assert.equal(calls.permissionRequests, 0);
+
+    const statusAfter = await mod.subscribeToWebPush("captain");
+    assert.equal(calls.permissionRequests, 1);
+    assert.equal(statusAfter.subscribed, true);
+    assert.equal(statusAfter.appScope, "captain");
+    assert.equal(calls.posts.length, 1);
+    assert.equal(calls.posts[0].url, "/notifications/push/subscriptions");
+    assert.equal(calls.posts[0].payload.device_label, "Reisen Captain Web");
   });
 
   it("reads status without requesting permission and subscribes only on user action", async () => {
@@ -794,5 +817,92 @@ describe("Service Worker Web Push & Host Isolation (public/sw.js)", () => {
       notification: { close() {}, data: { route: "/captain/earnings" } },
     });
     assert.deepEqual(custSw.openedUrls, ["https://reisen.youthempowerment.in/ride"]);
+  });
+
+  it("handles Captain and Customer notifications separately on the shared main domain", async () => {
+    const mainSw = loadServiceWorker("reisen.youthempowerment.in");
+
+    // Captain ride offer with explicit app_scope=captain gets Captain branding, urgent flags & /captain route
+    await mainSw.dispatch("push", {
+      data: {
+        json: () => ({
+          body: "New bike ride nearby",
+          tag: "offer:main-1",
+          data: {
+            app_scope: "captain",
+            event_type: "new_ride_offer",
+            delivery_id: "d-main-cap-1",
+            route: "/captain",
+          },
+        }),
+      },
+    });
+    assert.equal(mainSw.shownNotifications.length, 1);
+    assert.equal(mainSw.shownNotifications[0].title, "Reisen Captain");
+    assert.equal(mainSw.shownNotifications[0].options.icon, "/icons/captain-icon-192.png");
+    assert.equal(mainSw.shownNotifications[0].options.requireInteraction, true);
+    assert.equal(mainSw.shownNotifications[0].options.data.app_scope, "captain");
+    assert.equal(mainSw.shownNotifications[0].options.data.route, "/captain");
+
+    // Legacy ride-offer payload without app_scope still resolves to Captain
+    await mainSw.dispatch("push", {
+      data: {
+        json: () => ({
+          body: "Legacy offer",
+          tag: "offer:main-legacy",
+          data: { event_type: "new_ride_offer", delivery_id: "d-main-cap-2", route: "/ride" },
+        }),
+      },
+    });
+    assert.equal(mainSw.shownNotifications[1].title, "Reisen Captain");
+    assert.equal(mainSw.shownNotifications[1].options.requireInteraction, true);
+    assert.equal(mainSw.shownNotifications[1].options.data.route, "/captain");
+
+    // Customer push on main domain rejects /captain route and keeps Customer branding
+    await mainSw.dispatch("push", {
+      data: {
+        json: () => ({
+          body: "Captain arrived",
+          tag: "ride:main-1",
+          data: {
+            app_scope: "customer",
+            event_type: "captain_arrived",
+            delivery_id: "d-main-cust-1",
+            route: "/captain",
+          },
+        }),
+      },
+    });
+    assert.equal(mainSw.shownNotifications[2].title, "Reisen");
+    assert.equal(mainSw.shownNotifications[2].options.icon, "/icons/icon-192.png");
+    assert.equal(mainSw.shownNotifications[2].options.requireInteraction, false);
+    assert.equal(mainSw.shownNotifications[2].options.data.app_scope, "customer");
+    assert.equal(mainSw.shownNotifications[2].options.data.route, "/ride");
+
+    // Clicking a Captain notification on main domain ignores open /ride tab and opens /captain
+    mainSw.setWindowClients([{ url: "https://reisen.youthempowerment.in/ride" }]);
+    await mainSw.dispatch("notificationclick", {
+      notification: {
+        close() {},
+        data: { app_scope: "captain", event_type: "new_ride_offer", route: "/captain/rides" },
+      },
+    });
+    assert.equal(mainSw.focusedCount, 0);
+    assert.deepEqual(mainSw.openedUrls, ["https://reisen.youthempowerment.in/captain/rides"]);
+
+    // Dedicated Captain subdomain still rejects spoofed app_scope=customer payloads
+    const subSw = loadServiceWorker("captain.reisen.youthempowerment.in");
+    await subSw.dispatch("push", {
+      data: {
+        json: () => ({
+          body: "Attempted cross-scope",
+          tag: "spoof:1",
+          data: { app_scope: "customer", event_type: "ride_accepted", delivery_id: "d-spoof-1", route: "/ride" },
+        }),
+      },
+    });
+    assert.equal(subSw.shownNotifications[0].title, "Reisen Captain");
+    assert.equal(subSw.shownNotifications[0].options.data.app_scope, "captain");
+    assert.equal(subSw.shownNotifications[0].options.data.route, "/captain");
   });
 });

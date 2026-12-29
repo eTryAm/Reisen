@@ -10,21 +10,41 @@ const CACHE_NAME = "reisen-static-v3";
 const CAPTAIN_HOSTNAME = "captain.reisen.youthempowerment.in";
 const IS_CAPTAIN_HOST = self.location.hostname === CAPTAIN_HOSTNAME;
 
-const BRAND_CONFIG = IS_CAPTAIN_HOST
-  ? {
-      title: "Reisen Captain",
-      icon: "/icons/captain-icon-192.png",
-      badge: "/icons/captain-icon-192.png",
-      defaultRoute: "/captain",
-      allowedPrefixes: ["/captain", "/auth/captain"],
-    }
-  : {
-      title: "Reisen",
-      icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
-      defaultRoute: "/ride",
-      allowedPrefixes: ["/ride", "/rentals", "/cars", "/profile"],
-    };
+const CAPTAIN_BRAND_CONFIG = {
+  title: "Reisen Captain",
+  icon: "/icons/captain-icon-192.png",
+  badge: "/icons/captain-icon-192.png",
+  defaultRoute: "/captain",
+  allowedPrefixes: ["/captain", "/auth/captain"],
+};
+
+const CUSTOMER_BRAND_CONFIG = {
+  title: "Reisen",
+  icon: "/icons/icon-192.png",
+  badge: "/icons/icon-192.png",
+  defaultRoute: "/ride",
+  allowedPrefixes: ["/ride", "/rentals", "/cars", "/profile"],
+};
+
+const BRAND_CONFIG = IS_CAPTAIN_HOST ? CAPTAIN_BRAND_CONFIG : CUSTOMER_BRAND_CONFIG;
+
+function resolveNotificationScope(data, eventType) {
+  // The dedicated Captain subdomain is strictly Captain-only regardless of payload.
+  if (IS_CAPTAIN_HOST) return "captain";
+  const rawScope =
+    data && typeof data.app_scope === "string"
+      ? data.app_scope.trim().toLowerCase()
+      : "";
+  if (rawScope === "captain") return "captain";
+  if (rawScope === "customer") return "customer";
+  // Backwards compatibility for ride-offer payloads without explicit app_scope.
+  if (eventType === "new_ride_offer") return "captain";
+  return "customer";
+}
+
+function getBrandConfig(scope) {
+  return scope === "captain" ? CAPTAIN_BRAND_CONFIG : CUSTOMER_BRAND_CONFIG;
+}
 
 const PRECACHE_URLS = IS_CAPTAIN_HOST
   ? [
@@ -50,8 +70,8 @@ function matchesAllowedPrefix(pathname, prefix) {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
 }
 
-function sanitizeNotificationRoute(rawRoute) {
-  if (typeof rawRoute !== "string") return BRAND_CONFIG.defaultRoute;
+function sanitizeNotificationRoute(rawRoute, brandConfig = BRAND_CONFIG) {
+  if (typeof rawRoute !== "string") return brandConfig.defaultRoute;
   const trimmed = rawRoute.trim();
   if (
     !trimmed ||
@@ -61,22 +81,22 @@ function sanitizeNotificationRoute(rawRoute) {
     trimmed.includes("://") ||
     /[\r\n\0]/.test(trimmed)
   ) {
-    return BRAND_CONFIG.defaultRoute;
+    return brandConfig.defaultRoute;
   }
   try {
     const parsed = new URL(trimmed, self.location.origin);
     if (parsed.origin !== self.location.origin) {
-      return BRAND_CONFIG.defaultRoute;
+      return brandConfig.defaultRoute;
     }
-    const allowed = BRAND_CONFIG.allowedPrefixes.some((prefix) =>
+    const allowed = brandConfig.allowedPrefixes.some((prefix) =>
       matchesAllowedPrefix(parsed.pathname, prefix)
     );
     if (!allowed) {
-      return BRAND_CONFIG.defaultRoute;
+      return brandConfig.defaultRoute;
     }
     return `${parsed.pathname}${parsed.search}${parsed.hash}`;
   } catch {
-    return BRAND_CONFIG.defaultRoute;
+    return brandConfig.defaultRoute;
   }
 }
 
@@ -217,6 +237,8 @@ self.addEventListener("push", (event) => {
 
       const eventType =
         typeof data.event_type === "string" ? data.event_type.trim() : "";
+      const notificationScope = resolveNotificationScope(data, eventType);
+      const notificationBrand = getBrandConfig(notificationScope);
       const rawTag =
         (typeof payload.tag === "string" && payload.tag.trim()) ||
         (typeof data.tag === "string" && data.tag.trim()) ||
@@ -239,16 +261,20 @@ self.addEventListener("push", (event) => {
       const title =
         typeof payload.title === "string" && payload.title.trim()
           ? payload.title.trim().slice(0, 100)
-          : BRAND_CONFIG.title;
+          : notificationBrand.title;
       const body =
         typeof payload.body === "string" ? payload.body.trim().slice(0, 240) : "";
-      const safeRoute = sanitizeNotificationRoute(data.route ?? payload.route);
-      const isUrgentOffer = IS_CAPTAIN_HOST && eventType === "new_ride_offer";
+      const safeRoute = sanitizeNotificationRoute(
+        data.route ?? payload.route,
+        notificationBrand
+      );
+      const isUrgentOffer =
+        notificationScope === "captain" && eventType === "new_ride_offer";
 
       const options = {
         body,
-        icon: BRAND_CONFIG.icon,
-        badge: BRAND_CONFIG.badge,
+        icon: notificationBrand.icon,
+        badge: notificationBrand.badge,
         tag,
         renotify: isUrgentOffer || Boolean(deliveryId),
         requireInteraction: isUrgentOffer,
@@ -257,6 +283,7 @@ self.addEventListener("push", (event) => {
           route: safeRoute,
           event_type: eventType,
           delivery_id: deliveryId,
+          app_scope: notificationScope,
         },
       };
 
@@ -270,10 +297,19 @@ self.addEventListener("notificationclick", (event) => {
     event.notification.close();
   }
 
-  const rawRoute = event.notification && event.notification.data
-    ? event.notification.data.route
-    : undefined;
-  const safePath = sanitizeNotificationRoute(rawRoute);
+  const notificationData =
+    event.notification && event.notification.data
+      ? event.notification.data
+      : {};
+  const notificationScope = resolveNotificationScope(
+    notificationData,
+    typeof notificationData.event_type === "string"
+      ? notificationData.event_type.trim()
+      : ""
+  );
+  const notificationBrand = getBrandConfig(notificationScope);
+  const rawRoute = notificationData.route;
+  const safePath = sanitizeNotificationRoute(rawRoute, notificationBrand);
   const targetUrl = new URL(safePath, self.location.origin).href;
 
   event.waitUntil(
@@ -287,7 +323,7 @@ self.addEventListener("notificationclick", (event) => {
         try {
           const clientUrl = new URL(client.url);
           if (clientUrl.origin !== self.location.origin) continue;
-          const matchesPortal = BRAND_CONFIG.allowedPrefixes.some((prefix) =>
+          const matchesPortal = notificationBrand.allowedPrefixes.some((prefix) =>
             matchesAllowedPrefix(clientUrl.pathname, prefix)
           );
           if (!matchesPortal) continue;

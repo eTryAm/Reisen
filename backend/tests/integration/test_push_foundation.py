@@ -490,6 +490,7 @@ async def test_outbox_worker_idempotency_success_expiry_retry_revoke_and_env(
 
     async def ok_handler(msg: PushMessage) -> DeliveryResult:
         assert "otp" not in msg.data
+        assert msg.data.get("app_scope") == "captain"
         return DeliveryResult(
             outcome=DeliveryOutcome.provider_accepted,
             provider_message_id="projects/p/messages/ok-1",

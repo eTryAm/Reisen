@@ -692,6 +692,7 @@ class PushOutboxWorker:
                 {
                     "id": row.id,
                     "subscription_id": row.subscription_id,
+                    "app_scope": row.app_scope,
                     "event_type": row.event_type,
                     "collapse_tag": row.collapse_tag,
                     "priority": row.priority,
@@ -860,6 +861,8 @@ class PushOutboxWorker:
                     if k not in ("title", "body")
                 }
                 data_map.setdefault("event_type", item["event_type"])
+                if item.get("app_scope"):
+                    data_map.setdefault("app_scope", str(item["app_scope"]))
                 # Preserved for client-side deduplication under at-least-once delivery.
                 data_map.setdefault("delivery_id", str(item["id"]))
 
